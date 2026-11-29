@@ -22,6 +22,8 @@ registered at startup.
   `route_dashboard.py`).
 - Subpackages for grouping related routes (the loader recurses into them).
 - Templates/scaffolds such as `_template_route.py` (keep them).
+- `_template_route_render_table.py` — route example: DB query + plots + DataTableFull render.
+- `_template_route_db_client.py` — route example: DB get/insert/delete behind JSON.
 
 ## What does NOT go here
 

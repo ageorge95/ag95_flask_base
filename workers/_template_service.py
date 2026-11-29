@@ -19,6 +19,9 @@ Conventions:
 
 AI agents / users: treat this file as the canonical starting point for a new
 service worker.
+
+See also: `_template_service_multi_endpoint.py` (multiple endpoints, backend
+shutdown, request parsing, locking).
 """
 
 import os
@@ -78,7 +81,11 @@ class Worker(WorkerBootstrap):
             stop_event = threading.Event()
 
             def handle_shutdown():
-                # Here you could have a call to MyServiceBackend().shutdown() if needed
+                # Optional: notify the backend so it can release resources
+                # try:
+                #     MyServiceBackend().shutdown()
+                # except Exception:
+                #     pass
                 stop_event.set()  # Signals the loop below to stop
 
             MyServiceBackend()

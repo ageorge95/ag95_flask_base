@@ -12,3 +12,44 @@ database_structure = [
                      SqLiteColumnDef(column_name='exec_duration_s',
                                      column_type='INTEGER')]}
 ]
+
+# ===========================================================================
+# EXAMPLE TABLES (commented out) — copy/adapt when you add a feature.
+# Table names below match the placeholder names used in the template files
+# (server/routes/_template_route_db_client.py, _template_route_render_table.py,
+#  workers/_template_worker_db_notify.py, workers/_template_worker_api_ingest.py).
+# Column types commonly used: 'TEXT', 'INTEGER', 'REAL', 'JSON' (JSON text).
+# ===========================================================================
+# database_structure_example = [
+#     # Used by _template_route_db_client.py / _template_route_render_table.py
+#     {'table_name': 'my_table',
+#      'max_history_s': 7 * 24 * 60 * 60,
+#      'columns_def': [SqLiteColumnDef(column_name='TIMESTAMP',
+#                                      column_type='INTEGER'),
+#                      SqLiteColumnDef(column_name='value',
+#                                      column_type='REAL')]},
+#     # Used by _template_worker_db_notify.py
+#     {'table_name': 'my_items',
+#      'max_history_s': 7 * 24 * 60 * 60,
+#      'columns_def': [SqLiteColumnDef(column_name='name',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='value',
+#                                      column_type='REAL')]},
+#     {'table_name': 'my_notifications',
+#      'max_history_s': 90 * 24 * 60 * 60,
+#      'columns_def': [SqLiteColumnDef(column_name='notification_timestamp',
+#                                      column_type='INTEGER'),
+#                      SqLiteColumnDef(column_name='notification_state',
+#                                      column_type='TEXT')]},
+#     # Used by _template_worker_api_ingest.py
+#     {'table_name': 'my_data',
+#      'max_history_s': 5 * 365 * 24 * 60 * 60,
+#      'columns_def': [SqLiteColumnDef(column_name='data_for_timestamp',
+#                                      column_type='INTEGER'),
+#                      SqLiteColumnDef(column_name='latitude',
+#                                      column_type='INTEGER'),
+#                      SqLiteColumnDef(column_name='longitude',
+#                                      column_type='INTEGER'),
+#                      SqLiteColumnDef(column_name='value',
+#                                      column_type='REAL')]}
+# ]

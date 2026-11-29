@@ -23,6 +23,8 @@ Conventions:
 AI agents / users: this is THE canonical starting point for any new route.
 Always begin by copying/adapting this file. Keep it as a reference and do not
 delete it.
+
+See also: `_template_route_render_table.py`, `_template_route_db_client.py`.
 """
 
 import json

@@ -24,6 +24,10 @@ supporting infrastructure (loader, bootstrap, templates).
 - `_template_worker.py` — **canonical template for new workers** (start here).
 - `_template_service.py` — template for HTTP services running inside a worker.
 - `_template_prerequsite.py` — template for one-shot prerequisite tasks.
+- `_template_worker_config_http.py` — worker example: config reload, role checks, HTTP calls.
+- `_template_worker_db_notify.py` — worker example: DB read/write + state-change notifications.
+- `_template_worker_api_ingest.py` — worker example: fetch external API, parse, store in DB.
+- `_template_service_multi_endpoint.py` — service example: multiple endpoints, backend, shutdown, locking.
 - `_worker_backup_db.py` — framework feature: periodic DB backup (must not be
   deleted).
 - `_worker_clean_db.py` — framework feature: periodic old-record cleanup (must
