@@ -1,3 +1,26 @@
+"""Template service worker (starter scaffold).
+
+This module is a **template** for building a long-running background *service*
+exposed over HTTP (Waitress + Flask) inside a worker process. It is NOT active by
+default: the `@register_worker` decorator is commented out.
+
+How to use:
+1. Copy this file and rename it (e.g. `service_my_feature.py`).
+2. Set `SERVICE_PORT` and `LOCALHOST_ONLY`.
+3. Implement `MyServiceBackend` with your business logic.
+4. Uncomment `@register_worker(...)` to activate it.
+5. Run standalone for development: `python -m workers._template_service`
+
+Conventions:
+- Services live in `workers/` alongside regular workers.
+- Use `WorkerBootstrap` + `register_worker` with `worker_cycle_time_s=0` for a
+  long-running service.
+- Keep the leading-underscore template file as a reference; do not delete it.
+
+AI agents / users: treat this file as the canonical starting point for a new
+service worker.
+"""
+
 import os
 import threading
 import time

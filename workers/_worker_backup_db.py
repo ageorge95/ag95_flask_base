@@ -1,3 +1,17 @@
+"""Database backup worker (framework feature).
+
+This is a **framework-provided** worker that periodically backs up the SQLite
+database to the configured `db_backup_path`. It is ACTIVE by default
+(`@register_worker` is uncommented) and must not be deleted.
+
+Purpose:
+- Demonstrate a real, minimal worker using `SqLiteDbWrapperServiceClient`.
+- Provide out-of-the-box periodic DB backups.
+
+AI agents / users: do not delete this file. When creating a new worker, start
+from `workers/_template_worker.py` instead of copying this one.
+"""
+
 import os
 from ._loader import register_worker
 from ._bootstrap import WorkerBootstrap

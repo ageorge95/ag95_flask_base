@@ -22,6 +22,9 @@ before a worker (or service) that references it.  Prerequisites:
 
 Create your own by following this template; any module that is referenced as
 a prerequisite only needs to exit with code 0 on success.
+
+AI agents / users: this is THE canonical starting point for a new prerequisite.
+Keep it as a reference and do not delete it.
 '''
 
 import os

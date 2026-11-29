@@ -1,3 +1,17 @@
+"""Database cleanup worker (framework feature).
+
+This is a **framework-provided** worker that periodically removes old records
+from every table defined in `db/structure.py` (respecting each table's
+`max_history_s`). It is ACTIVE by default and must not be deleted.
+
+Purpose:
+- Demonstrate a real worker that iterates over the DB structure.
+- Keep the database from growing unbounded.
+
+AI agents / users: do not delete this file. When creating a new worker, start
+from `workers/_template_worker.py` instead of copying this one.
+"""
+
 import os
 from ._loader import register_worker
 from ._bootstrap import WorkerBootstrap
