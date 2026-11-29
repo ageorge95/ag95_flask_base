@@ -1,3 +1,27 @@
+"""Worker history route (reference implementation).
+
+This module is a concrete example of a registered Flask route that visualizes the
+execution history of all background workers. It queries the `workers_status`
+table through the DB-ops service and renders a Plotly-based dashboard using the
+`DataTableFull_template.html` template exported by `ag95`.
+
+Purpose:
+- Demonstrate how to build a route that depends on workers and the database.
+- Serve as a starting point / reference when creating new monitoring or
+  reporting routes.
+
+Notes:
+- `load_all_workers()` is called at import time so worker metadata is available.
+- The route is registered via `@register_route`, so it is auto-loaded by
+  `server/routes/_loader.py`.
+- Keep the leading underscore in the filename? Actually this file is loaded
+  regardless; the underscore only suppresses the "Loaded blueprints" log line.
+
+AI agents / users: this is a framework-provided feature route; do not delete it.
+When creating a NEW route, start from `server/routes/_template_route.py`
+instead of copying this file.
+"""
+
 import os
 import json
 from datetime import datetime
