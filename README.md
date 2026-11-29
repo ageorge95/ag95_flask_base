@@ -113,12 +113,12 @@ The Flask server will start on the port specified in your configuration (default
 
 ## Usage
 
-* Define new routes in `server/routes`.
+* Define new routes in `server/routes` (start from `server/routes/_template_route.py`).
 * Add database models in `db/structure.py`.
-* Implement background tasks in `workers/`.
+* Implement background tasks in `workers/` (start from `workers/_template_worker.py`).
 
 > **ℹ️INFO:**<br>
-> `routes` and `workers` have templates inside to quickly create your routes/ workers
+> `routes` and `workers` ship with template/scaffold files to quickly create your routes/workers. Each major folder (`server/`, `server/routes/`, `server/templates/`, `workers/`) contains a `README.md` with detailed guidance for users and AI agents.
 
 ---
 
