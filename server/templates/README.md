@@ -37,6 +37,9 @@ so:
 - Do not hand-edit exported templates expecting changes to persist.
 - Avoid naming your own templates the same as an exported one, or your version
   will be replaced at the next launch.
+- `.gitignore` excludes `/server/templates/*.html` (the exported files), so put
+  your own `.html` templates in a **subfolder** (e.g. `bat_runner/bat_runner.html`,
+  used by `server/routes/_template_route_bat_runner.py`) to keep them tracked.
 
 ## Conventions
 

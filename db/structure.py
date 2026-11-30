@@ -17,7 +17,8 @@ database_structure = [
 # EXAMPLE TABLES (commented out) — copy/adapt when you add a feature.
 # Table names below match the placeholder names used in the template files
 # (server/routes/_template_route_db_client.py, _template_route_render_table.py,
-#  workers/_template_worker_db_notify.py, workers/_template_worker_api_ingest.py).
+#  workers/_template_worker_db_notify.py, workers/_template_worker_api_ingest.py,
+#  workers/_template_service_bat_runner.py).
 # Column types commonly used: 'TEXT', 'INTEGER', 'REAL', 'JSON' (JSON text).
 # ===========================================================================
 # database_structure_example = [
@@ -51,5 +52,30 @@ database_structure = [
 #                      SqLiteColumnDef(column_name='longitude',
 #                                      column_type='INTEGER'),
 #                      SqLiteColumnDef(column_name='value',
-#                                      column_type='REAL')]}
+#                                      column_type='REAL')]},
+#     # Used by workers/_template_service_bat_runner.py / server/routes/_template_route_bat_runner.py
+#     # one record per launch of the .bat
+#     {'table_name': 'bat_runner_runs',
+#      'max_history_s': 30 * 24 * 60 * 60,
+#      'columns_def': [SqLiteColumnDef(column_name='run_id',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='bat_path',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='start_timestamp',
+#                                      column_type='REAL'),
+#                      SqLiteColumnDef(column_name='end_timestamp',
+#                                      column_type='REAL'),
+#                      SqLiteColumnDef(column_name='return_code',
+#                                      column_type='INTEGER'),
+#                      SqLiteColumnDef(column_name='stop_reason',
+#                                      column_type='TEXT')]},
+#     # one record per output line of the .bat (stream = 'stdout' / 'stderr')
+#     {'table_name': 'bat_runner_output',
+#      'max_history_s': 5 * 24 * 60 * 60,
+#      'columns_def': [SqLiteColumnDef(column_name='run_id',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='stream',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='line',
+#                                      column_type='TEXT')]}
 # ]

@@ -24,6 +24,9 @@ registered at startup.
 - Templates/scaffolds such as `_template_route.py` (keep them).
 - `_template_route_render_table.py` — route example: DB query + plots + DataTableFull render.
 - `_template_route_db_client.py` — route example: DB get/insert/delete behind JSON.
+- `_template_route_bat_runner.py` — route example: HTML page with Start / Stop (Ctrl-C) / Restart
+  buttons and a live output tail for `workers/_template_service_bat_runner.py`; proxies the
+  service's control API and reads the output from the DB. Page: `server/templates/bat_runner/bat_runner.html`.
 
 ## What does NOT go here
 

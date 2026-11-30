@@ -28,6 +28,10 @@ supporting infrastructure (loader, bootstrap, templates).
 - `_template_worker_db_notify.py` — worker example: DB read/write + state-change notifications.
 - `_template_worker_api_ingest.py` — worker example: fetch external API, parse, store in DB.
 - `_template_service_multi_endpoint.py` — service example: multiple endpoints, backend, shutdown, locking.
+- `_template_service_bat_runner.py` — service example: run a `.bat` (hidden console), store its
+  stdout/stderr in the DB, start / stop (real Ctrl-C) / restart it over a localhost control API.
+  Companions: `_template_prerequsite_write_bat.py`, `server/routes/_template_route_bat_runner.py`.
+- `_template_prerequsite_write_bat.py` — prerequisite example: (re)writes the `.bat` at startup.
 - `_worker_backup_db.py` — framework feature: periodic DB backup (must not be
   deleted).
 - `_worker_clean_db.py` — framework feature: periodic old-record cleanup (must
@@ -47,6 +51,16 @@ supporting infrastructure (loader, bootstrap, templates).
 ## Creating a new service
 
 Start from `workers/_template_service.py` (Waitress + Flask inside a worker).
+
+## Running an external console program (.bat)
+
+Start from `workers/_template_service_bat_runner.py`. It launches the `.bat` in
+a hidden console, stores every output line in the DB, stops it with a real
+Ctrl-C (force-kill fallback) and exposes `/status`, `/start`, `/stop`,
+`/restart` on a localhost port. `server/routes/_template_route_bat_runner.py`
+provides the web page with the buttons. Activation steps are listed in the
+module docstring (worker + route decorators and the DB tables in
+`db/structure.py`).
 
 ## Creating a new prerequisite
 

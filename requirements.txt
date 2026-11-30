@@ -1,3 +1,4 @@
 flask
 waitress
+psutil
 ag95[General,PlotlyRelated,Threading,LoggingScripts,SqliteDatabaseService] @ git+https://github.com/ageorge95/ag95.git
