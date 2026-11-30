@@ -7,51 +7,44 @@
   body { font-family: Segoe UI, Arial, sans-serif; margin: 20px; background: #f4f5f7; color: #222; }
   h1 { font-size: 20px; margin: 0 0 12px 0; }
   .card { background: #fff; border-radius: 6px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
-  .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; color: #fff; font-weight: 600; text-transform: uppercase; font-size: 12px; }
+  .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; color: #fff; font-weight: 600; text-transform: uppercase; font-size: 11px; white-space: nowrap; }
   .running { background: #2e7d32; } .stopping { background: #ef6c00; } .stopped { background: #616161; }
   .service_unreachable { background: #c62828; }
-  table.info td { padding: 2px 14px 2px 0; vertical-align: top; } table.info td:first-child { color: #666; }
-  button { padding: 7px 18px; margin-right: 8px; border: 0; border-radius: 4px; color: #fff; cursor: pointer; font-size: 14px; }
-  button:disabled { opacity: .45; cursor: default; }
-  #btn-start { background: #2e7d32; } #btn-stop { background: #c62828; } #btn-restart { background: #1565c0; }
-  #message { margin-left: 8px; color: #555; }
-  #output { background: #111; color: #ddd; font-family: Consolas, monospace; font-size: 13px; height: 55vh; overflow: auto; padding: 8px; margin: 8px 0 0 0; white-space: pre-wrap; }
+  table.grid { border-collapse: collapse; width: 100%; font-size: 14px; }
+  table.grid th, table.grid td { border-bottom: 1px solid #e3e3e3; padding: 6px 10px; text-align: left; vertical-align: middle; }
+  table.grid th { color: #666; font-weight: 600; font-size: 13px; }
+  #bats tr { cursor: pointer; } #bats tr:hover { background: #f3f7ff; } #bats tr.selected { background: #e3edff; }
+  .muted { color: #777; font-size: 12px; }
+  button { padding: 5px 12px; margin-right: 4px; border: 0; border-radius: 4px; color: #fff; cursor: pointer; font-size: 13px; }
+  button:disabled { opacity: .4; cursor: default; }
+  button.start { background: #2e7d32; } button.stop { background: #c62828; } button.restart { background: #1565c0; }
+  #message { color: #555; margin-top: 8px; min-height: 18px; }
+  #output { background: #111; color: #ddd; font-family: Consolas, monospace; font-size: 13px; height: 50vh; overflow: auto; padding: 8px; margin: 8px 0 0 0; white-space: pre-wrap; }
   #output .stderr { color: #ff7b7b; } #output .ts { color: #777; } #output .run { color: #6cf; }
-  table.runs { border-collapse: collapse; font-size: 13px; } table.runs td, table.runs th { border-bottom: 1px solid #ddd; padding: 3px 10px; text-align: left; }
 </style>
 </head>
 <body>
 <h1>{{ page_title }}</h1>
 
 <div class="card">
-  <span id="state" class="badge stopped">...</span>
-  <span style="margin-left: 16px">
-    <button id="btn-start" onclick="doAction('start')">Start</button>
-    <button id="btn-stop" onclick="doAction('stop')">Stop (Ctrl-C)</button>
-    <button id="btn-restart" onclick="doAction('restart')">Restart</button>
-    <span id="message"></span>
-  </span>
-  <table class="info" style="margin-top: 10px">
-    <tr><td>bat</td><td id="bat_path"></td></tr>
-    <tr><td>PID</td><td id="pid"></td></tr>
-    <tr><td>run id</td><td id="run_id"></td></tr>
-    <tr><td>uptime</td><td id="uptime"></td></tr>
-    <tr><td>last exit</td><td id="last_exit"></td></tr>
-    <tr><td>auto restart on exit</td><td id="auto_restart"></td></tr>
-    <tr><td>DB writes pending / dropped</td><td id="db"></td></tr>
+  <table class="grid">
+    <thead><tr><th>bat</th><th>state</th><th>PID</th><th>uptime</th><th>last exit</th><th>auto restart</th><th>actions</th></tr></thead>
+    <tbody id="bats"></tbody>
   </table>
+  <div id="message"></div>
+  <div class="muted" id="db"></div>
 </div>
 
 <div class="card">
-  <b>Output</b>
+  <b>Output &mdash; <span id="selected_name"></span></b>
   <label style="margin-left: 16px"><input type="checkbox" id="autoscroll" checked> auto-scroll</label>
   <label style="margin-left: 16px"><input type="checkbox" id="current_run_only"> current run only</label>
   <pre id="output"></pre>
 </div>
 
 <div class="card">
-  <b>Runs</b>
-  <table class="runs" style="margin-top: 6px">
+  <b>Runs &mdash; <span id="selected_name_runs"></span></b>
+  <table class="grid" style="margin-top: 6px">
     <thead><tr><th>run id</th><th>start</th><th>end</th><th>return code</th><th>stop reason</th></tr></thead>
     <tbody id="runs"></tbody>
   </table>
@@ -59,7 +52,11 @@
 
 <script>
 const URLS = {status: "{{ status_url }}", action: "{{ action_url }}", output: "{{ output_url }}", runs: "{{ runs_url }}"};
-let lastOutputId = 0, lastRunId = null, busy = false, currentStatus = {};
+const BAT_NAMES = {{ bat_names | tojson }};
+let selected = BAT_NAMES.includes(decodeURIComponent(location.hash.slice(1))) ? decodeURIComponent(location.hash.slice(1)) : BAT_NAMES[0];
+let lastOutputId = 0, lastRunId = null, outputGeneration = 0;
+const busy = new Set();     // bats with an action in flight
+let statuses = {};          // bat name -> status
 
 const $ = id => document.getElementById(id);
 const fmtTime = ts => ts ? new Date(ts * 1000).toLocaleString() : '';
@@ -68,40 +65,71 @@ const fmtDuration = s => {
   s = Math.floor(s);
   return `${Math.floor(s / 3600)}h ${Math.floor(s % 3600 / 60)}m ${s % 60}s`;
 };
+const cell = (tr, content) => {
+  const td = document.createElement('td');
+  if (content instanceof Node) td.appendChild(content); else td.textContent = content ?? '';
+  tr.appendChild(td);
+  return td;
+};
 
-function setButtons() {
-  const st = currentStatus.state;
-  $('btn-start').disabled = busy || st !== 'stopped';
-  $('btn-stop').disabled = busy || st !== 'running';
-  $('btn-restart').disabled = busy || st !== 'running';
+function renderBats() {
+  const rows = BAT_NAMES.map(name => {
+    const s = statuses[name] || {state: 'service_unreachable'};
+    const tr = document.createElement('tr');
+    if (name === selected) tr.className = 'selected';
+    tr.onclick = () => select(name);
+
+    const nameCell = cell(tr, name);
+    nameCell.title = s.bat_path || '';
+    const badge = document.createElement('span');
+    badge.className = 'badge ' + s.state;
+    badge.textContent = s.state.replace('_', ' ');
+    cell(tr, badge);
+    cell(tr, s.pid);
+    cell(tr, s.state === 'running' ? fmtDuration(s.uptime_s) : '');
+    cell(tr, s.last_error ? `error: ${s.last_error}` :
+             s.last_stop_reason ? `${s.last_stop_reason} (rc ${s.last_return_code})` : '');
+    cell(tr, s.auto_restart_on_exit === undefined ? '' : String(s.auto_restart_on_exit));
+
+    const actions = document.createElement('span');
+    for (const [action, label, enabledIn] of [['start', 'Start', ['stopped']],
+                                              ['stop', 'Stop (Ctrl-C)', ['running']],
+                                              ['restart', 'Restart', ['running']]]) {
+      const b = document.createElement('button');
+      b.className = action;
+      b.textContent = label;
+      b.disabled = busy.has(name) || !enabledIn.includes(s.state);
+      b.onclick = ev => { ev.stopPropagation(); doAction(name, action); };
+      actions.appendChild(b);
+    }
+    cell(tr, actions);
+    return tr;
+  });
+  $('bats').replaceChildren(...rows);
 }
 
 async function refreshStatus() {
   try {
-    currentStatus = await (await fetch(URLS.status)).json();
+    const r = await (await fetch(URLS.status)).json();
+    statuses = Object.fromEntries(r.bats.map(b => [b.name, b]));
+    $('db').textContent = r.service_unreachable ? `service unreachable: ${r.error}`
+      : `DB writes pending / dropped: ${r.db_pending_writes} / ${r.db_dropped_lines}`;
   } catch (e) {
-    currentStatus = {state: 'service_unreachable', last_error: String(e)};
+    statuses = {};
+    $('db').textContent = String(e);
   }
-  const s = currentStatus;
-  $('state').textContent = s.state.replace('_', ' ');
-  $('state').className = 'badge ' + s.state;
-  $('bat_path').textContent = s.bat_path || (s.last_error || '');
-  $('pid').textContent = s.pid ?? '';
-  $('run_id').textContent = s.run_id ?? '';
-  $('uptime').textContent = s.state === 'running' ? fmtDuration(s.uptime_s) : '';
-  $('last_exit').textContent = s.last_stop_reason ? `${s.last_stop_reason} (return code ${s.last_return_code})` : '';
-  $('auto_restart').textContent = s.auto_restart_on_exit ?? '';
-  $('db').textContent = s.db_pending_writes !== undefined ? `${s.db_pending_writes} / ${s.db_dropped_lines}` : '';
-  setButtons();
+  renderBats();
 }
 
 async function refreshOutput() {
-  const onlyCurrent = $('current_run_only').checked;
-  let url = `${URLS.output}?after_id=${lastOutputId}`;
-  if (onlyCurrent && currentStatus.run_id) url += `&run_id=${currentStatus.run_id}`;
+  const generation = outputGeneration;
+  const s = statuses[selected] || {};
+  let url = `${URLS.output}?bat=${encodeURIComponent(selected)}&after_id=${lastOutputId}`;
+  if ($('current_run_only').checked && s.run_id) url += `&run_id=${s.run_id}`;
   let lines;
   try { lines = await (await fetch(url)).json(); } catch (e) { return; }
-  if (!Array.isArray(lines) || !lines.length) return;
+  // ignore stale answers (the selection changed while the request was in flight)
+  if (generation !== outputGeneration || !Array.isArray(lines) || !lines.length) return;
 
   const out = $('output');
   const frag = document.createDocumentFragment();
@@ -129,39 +157,51 @@ async function refreshOutput() {
 }
 
 async function refreshRuns() {
+  const name = selected;
   let runs;
-  try { runs = await (await fetch(URLS.runs)).json(); } catch (e) { return; }
-  if (!Array.isArray(runs)) return;
-  const body = $('runs');
-  body.replaceChildren(...runs.map(r => {
+  try { runs = await (await fetch(`${URLS.runs}?bat=${encodeURIComponent(name)}`)).json(); } catch (e) { return; }
+  if (name !== selected || !Array.isArray(runs)) return;
+  $('runs').replaceChildren(...runs.map(r => {
     const tr = document.createElement('tr');
     for (const v of [r.run_id, fmtTime(r.start_timestamp), fmtTime(r.end_timestamp),
-                     r.return_code ?? '', r.stop_reason ?? (r.end_timestamp ? '' : 'running')]) {
-      const td = document.createElement('td');
-      td.textContent = v;
-      tr.appendChild(td);
-    }
+                     r.return_code, r.stop_reason ?? (r.end_timestamp ? '' : 'running')]) cell(tr, v);
     return tr;
   }));
 }
 
-async function doAction(action) {
-  busy = true; setButtons();
-  $('message').textContent = action === 'stop' ? 'sending Ctrl-C ...' : `${action} ...`;
+function resetOutput() {
+  outputGeneration++;
+  lastOutputId = 0; lastRunId = null;
+  $('output').replaceChildren();
+}
+
+function select(name) {
+  if (name === selected) return;
+  selected = name;
+  history.replaceState(null, '', '#' + encodeURIComponent(name));
+  $('selected_name').textContent = $('selected_name_runs').textContent = name;
+  resetOutput();
+  $('runs').replaceChildren();
+  renderBats();
+  refreshRuns();  // the output is reloaded by the next tick
+}
+
+async function doAction(name, action) {
+  busy.add(name); renderBats();
+  $('message').textContent = action === 'stop' ? `${name}: sending Ctrl-C ...` : `${name}: ${action} ...`;
   try {
-    const r = await (await fetch(URLS.action.replace('ACTION', action), {method: 'POST'})).json();
+    const url = URLS.action.replace('BAT', encodeURIComponent(name)).replace('ACTION', action);
+    const r = await (await fetch(url, {method: 'POST'})).json();
     $('message').textContent = r.message || '';
   } catch (e) {
     $('message').textContent = String(e);
   }
-  busy = false;
+  busy.delete(name);
   await refreshStatus();
-  refreshRuns();
+  if (name === selected) refreshRuns();
 }
 
-$('current_run_only').addEventListener('change', () => {
-  lastOutputId = 0; lastRunId = null; $('output').replaceChildren();  // the next tick reloads
-});
+$('current_run_only').addEventListener('change', resetOutput);  // the next tick reloads
 
 async function tick() {
   try {
@@ -171,6 +211,7 @@ async function tick() {
     setTimeout(tick, 1500);  // re-arm only after finishing, so polls never overlap
   }
 }
+$('selected_name').textContent = $('selected_name_runs').textContent = selected;
 tick(); refreshRuns();
 setInterval(refreshRuns, 10000);
 </script>

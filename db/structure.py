@@ -54,10 +54,12 @@ database_structure = [
 #                      SqLiteColumnDef(column_name='value',
 #                                      column_type='REAL')]},
 #     # Used by workers/_template_service_bat_runner.py / server/routes/_template_route_bat_runner.py
-#     # one record per launch of the .bat
+#     # one record per launch of a bat
 #     {'table_name': 'bat_runner_runs',
 #      'max_history_s': 30 * 24 * 60 * 60,
-#      'columns_def': [SqLiteColumnDef(column_name='run_id',
+#      'columns_def': [SqLiteColumnDef(column_name='bat_name',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='run_id',
 #                                      column_type='TEXT'),
 #                      SqLiteColumnDef(column_name='bat_path',
 #                                      column_type='TEXT'),
@@ -69,10 +71,12 @@ database_structure = [
 #                                      column_type='INTEGER'),
 #                      SqLiteColumnDef(column_name='stop_reason',
 #                                      column_type='TEXT')]},
-#     # one record per output line of the .bat (stream = 'stdout' / 'stderr')
+#     # one record per output line of a bat (stream = 'stdout' / 'stderr')
 #     {'table_name': 'bat_runner_output',
 #      'max_history_s': 5 * 24 * 60 * 60,
-#      'columns_def': [SqLiteColumnDef(column_name='run_id',
+#      'columns_def': [SqLiteColumnDef(column_name='bat_name',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='run_id',
 #                                      column_type='TEXT'),
 #                      SqLiteColumnDef(column_name='stream',
 #                                      column_type='TEXT'),

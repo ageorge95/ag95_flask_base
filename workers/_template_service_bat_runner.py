@@ -1,60 +1,65 @@
-"""Template service: run a .bat file, store its output in the DB, control it over HTTP (starter scaffold).
+"""Template service: run several .bat files, store their output in the DB, control them over HTTP (starter scaffold).
 
-This module is a **template** for supervising an external console program
-(a Windows `.bat` file) from inside the framework. It is NOT active by default:
-the `@register_worker` / `@register_worker_prerequisite` decorators are
-commented out and the DB tables in `db/structure.py` are commented out.
+This module is a **template** for supervising external console programs
+(Windows `.bat` files) from inside the framework. One service manages all the
+bats listed in `BATS`. It is NOT active by default: the `@register_worker` /
+`@register_worker_prerequisite` decorators are commented out and the DB tables
+in `db/structure.py` are commented out.
 
 What it does:
-- Launches `cmd.exe /c <BAT_PATH>` as a child of this service process, in its
-  own hidden console, with stdout/stderr redirected to pipes.
+- Launches each bat as `cmd.exe /c <bat_path>`, a child of this service process,
+  in its own hidden console, with stdout/stderr redirected to pipes.
 - Stores every output line in `bat_runner_output` and one record per launch in
-  `bat_runner_runs` (via the DB-ops service, using a single writer thread).
+  `bat_runner_runs`, both keyed by `bat_name` (via the DB-ops service, using a
+  single writer thread).
 - Exposes a small control API on `127.0.0.1:CONTROL_PORT`:
-      GET  /status     -> current state (running / stopping / stopped, pid, uptime, ...)
-      POST /start      -> start the bat (no-op if already running)
-      POST /stop       -> graceful stop via a real Ctrl-C (force-kill after STOP_GRACE_S)
-      POST /restart    -> stop + start
+      GET  /bats                        -> status of every bat (+ DB writer stats)
+      POST /bats/<bat_name>/start       -> start (no-op if already running)
+      POST /bats/<bat_name>/stop        -> graceful stop via a real Ctrl-C (force-kill after stop_grace_s)
+      POST /bats/<bat_name>/restart     -> stop + start
   `server/routes/_template_route_bat_runner.py` proxies this API and serves a
-  web page with Start / Stop / Restart buttons and a live output tail.
-- Stops the bat (Ctrl-C) when the framework exits (`exit` command).
+  web page with Start / Stop / Restart buttons per bat and a live output tail.
+- Stops all bats in parallel (Ctrl-C) when the framework exits (`exit` command).
 
 Companion files:
-- `workers/_template_prerequsite_write_bat.py` -- (re)writes the .bat at startup.
+- `workers/_template_prerequsite_write_bat.py` -- writes the bats that define `contents`, at startup.
 - `server/routes/_template_route_bat_runner.py` -- dashboard + JSON proxy.
 - `server/templates/bat_runner/bat_runner.html` -- the dashboard page.
 - `db/structure.py` -- `bat_runner_runs` / `bat_runner_output` example tables.
 
 How to use:
-1. Copy this file and its companions and rename them (e.g. `service_my_tool.py`).
-   For several bats, use one copy per bat with its own `CONTROL_PORT` and
-   `DB_TABLE_*` names (and update the imports in the route/prerequisite copies).
-2. Point `BAT_PATH` to your own .bat, or keep the prerequisite to write one.
-3. Move the example tables from `database_structure_example` into
+1. Describe your bats in `BATS` (one entry per bat; see `DEFAULT_BAT_SETTINGS`):
+   - pre-written bat: set `bat_path` only (no `contents`); it is never overwritten.
+   - generated bat: also set `contents`; it is written at startup by the
+     prerequisite (and on every launch if `rewrite_on_each_launch` is True).
+2. Move the example tables from `database_structure_example` into
    `database_structure` in `db/structure.py`.
-4. Uncomment `@register_worker(...)` (and `@register_worker_prerequisite(...)`
-   if the .bat must be written at startup).
-5. Uncomment `@register_route` in the route module.
-6. Run standalone for development: `python -m workers._template_service_bat_runner`
+3. Uncomment `@register_worker(...)` and `@register_worker_prerequisite(...)`
+   (the prerequisite is only needed if some bats define `contents`).
+4. Uncomment `@register_route` in the route module.
+5. Run standalone for development: `python -m workers._template_service_bat_runner`
    (the DB-ops service must be running for the output to be stored).
+Adding a bat later = adding an entry to `BATS`; nothing else changes.
 
 Notes / gotchas (Windows only):
-- Ctrl-C is delivered by a tiny helper process that attaches to the bat's
-  hidden console and calls `GenerateConsoleCtrlEvent`. cmd.exe then asks
+- Each bat gets its own (hidden) console, so a Ctrl-C reaches only that bat's
+  process tree. It is delivered by a tiny helper process that attaches to the
+  console and calls `GenerateConsoleCtrlEvent`; cmd.exe then asks
   "Terminate batch job (Y/N)?", which is answered by writing `Y` to stdin.
-- stdin of the bat is a pipe, so commands that refuse redirected input (e.g.
-  `timeout /t 5`) fail. Use `ping -n 6 127.0.0.1 >nul` for delays instead.
+- stdin of a bat is a pipe, so commands that refuse redirected input (e.g.
+  `timeout /t 5`, `pause`) fail. Use `ping -n 6 127.0.0.1 >nul` for delays.
 - Programs that detect a pipe may buffer their output. `PYTHONUNBUFFERED=1` is
   set for Python children; for others use their "unbuffered" option.
-- With `KILL_BAT_IF_SERVICE_DIES = True` the bat is placed in a Windows Job
-  Object, so it cannot outlive this service process (no hidden orphans).
-- Output is decoded with `OUTPUT_ENCODING` ('oem' = the console code page).
+- With `KILL_BATS_IF_SERVICE_DIES = True` the bats are placed in a Windows Job
+  Object, so they cannot outlive this service process (no hidden orphans).
+- Bat names are used in URLs and DB filters: letters, digits, `_` and `-` only.
 
 AI agents / users: this is THE canonical starting point for running/supervising
-an external console program. Keep it as a reference and do not delete it.
+external console programs. Keep it as a reference and do not delete it.
 """
 
 import os
+import re
 import sys
 import time
 import uuid
@@ -71,26 +76,81 @@ from logging import getLogger
 from ag95 import (configure_logger,
                   SqLiteDbWrapperServiceClient)
 from traceback import format_exc
-from waitress import serve
+from waitress import create_server
 from flask import (Flask,
                    jsonify)
 
 # --- settings --------------------------------------------------------------
 CONTROL_PORT = 8912                    # localhost port of the control API
-BAT_PATH = os.path.join('bat_runner', 'bat_runner_demo.bat')  # relative to the repo root
-BAT_CWD = None                         # None -> the folder of BAT_PATH
-REWRITE_BAT_ON_EACH_LAUNCH = False     # also rewrite the .bat on every (re)start from the web page
-AUTOSTART = True                       # start the bat as soon as the service starts
-AUTO_RESTART_ON_EXIT = False           # relaunch the bat when it ends on its own (not on a user stop)
-AUTO_RESTART_DELAY_S = 5               # delay before an automatic relaunch (avoids tight crash loops)
-STOP_GRACE_S = 10                      # time allowed after Ctrl-C before the process tree is killed
-OUTPUT_ENCODING = 'oem'                # console code page; use 'utf-8' if the bat runs `chcp 65001`
-ECHO_TO_CONSOLE = True                 # also print the bat output in the main console
-KILL_BAT_IF_SERVICE_DIES = True        # Job Object safety net against orphaned processes
+ECHO_TO_CONSOLE = True                 # also print the bats' output in the main console
+KILL_BATS_IF_SERVICE_DIES = True       # Job Object safety net against orphaned processes
 MAX_DB_QUEUE = 100_000                 # pending DB writes before new output lines are dropped
 
 DB_TABLE_RUNS = 'bat_runner_runs'
 DB_TABLE_OUTPUT = 'bat_runner_output'
+
+DEFAULT_BAT_SETTINGS = {
+    'bat_path': None,                  # required; relative to the repo root or absolute
+    'cwd': None,                       # None -> the folder of bat_path
+    'contents': None,                  # None -> pre-written bat; str -> written by the prerequisite
+    'rewrite_on_each_launch': False,   # with contents: also rewrite on every (re)start from the web page
+    'autostart': True,                 # start the bat as soon as the service starts
+    'auto_restart_on_exit': False,     # relaunch the bat when it ends on its own (not on a user stop)
+    'auto_restart_delay_s': 5,         # delay before an automatic relaunch (avoids tight crash loops)
+    'stop_grace_s': 10,                # time allowed after Ctrl-C before the process tree is killed
+    'output_encoding': 'oem',          # console code page; use 'utf-8' if the bat runs `chcp 65001`
+}
+
+# Reminder: stdin is a pipe, so avoid `timeout` and `pause` inside the bats.
+_DEMO_TICKER_BAT = r'''@echo off
+echo Demo ticker started in %CD%
+set /a i=0
+:loop
+set /a i+=1
+echo [%TIME%] tick %i%
+if %i% EQU 1 echo [%TIME%] this line goes to stderr 1>&2
+ping -n 3 127.0.0.1 >nul
+goto loop
+'''
+
+_DEMO_SHORT_LIVED_BAT = r'''@echo off
+echo [%TIME%] short-lived demo: working for ~6s, then exiting with code 3
+ping -n 7 127.0.0.1 >nul
+echo [%TIME%] done, exiting (auto_restart_on_exit relaunches it)
+exit /b 3
+'''
+
+BATS = {
+    'demo_ticker': {'bat_path': os.path.join('bat_runner', 'demo_ticker.bat'),
+                    'contents': _DEMO_TICKER_BAT},
+    'demo_short_lived': {'bat_path': os.path.join('bat_runner', 'demo_short_lived.bat'),
+                         'contents': _DEMO_SHORT_LIVED_BAT,
+                         'auto_restart_on_exit': True,
+                         'auto_restart_delay_s': 15},
+    # a pre-written bat (never overwritten), started from the web page only:
+    # 'my_tool': {'bat_path': r'C:\tools\my_tool\START.bat',
+    #             'autostart': False,
+    #             'stop_grace_s': 30},
+}
+
+_BAT_NAME_RE = re.compile(r'^[A-Za-z0-9_-]+$')
+
+
+def get_bat_settings() -> dict:
+    """BATS merged with DEFAULT_BAT_SETTINGS and validated: {bat_name: settings}."""
+    all_settings = {}
+    for bat_name, overrides in BATS.items():
+        if not _BAT_NAME_RE.match(bat_name):
+            raise ValueError(f'invalid bat name {bat_name!r}: use letters, digits, _ and - only')
+        unknown = set(overrides) - set(DEFAULT_BAT_SETTINGS)
+        if unknown:
+            raise ValueError(f'unknown settings for bat {bat_name!r}: {sorted(unknown)}')
+        settings = {**DEFAULT_BAT_SETTINGS, **overrides}
+        if not settings['bat_path']:
+            raise ValueError(f'bat {bat_name!r} has no bat_path')
+        all_settings[bat_name] = settings
+    return all_settings
+
 
 # Runs in a separate process: attaches to the bat's console and sends Ctrl-C to it.
 _CTRL_C_HELPER = r'''
@@ -113,7 +173,7 @@ def exit_file_watcher(log, exit_flag_func, action):
         time.sleep(1)
 
 
-# --- Windows Job Object (kill the bat tree if this service process dies) -----
+# --- Windows Job Object (kill the bat trees if this service process dies) ----
 class _JobBasicLimits(ctypes.Structure):
     _fields_ = [('PerProcessUserTimeLimit', ctypes.c_int64),
                 ('PerJobUserTimeLimit', ctypes.c_int64),
@@ -169,14 +229,14 @@ class DbWriter:
         self.dropped_lines = 0
         threading.Thread(target=self._loop, daemon=True).start()
 
-    def add_line(self, run_id: str, stream: str, line: str):
+    def add_line(self, bat_name: str, run_id: str, stream: str, line: str):
         try:
-            self._queue.put_nowait(('line', (run_id, stream, line)))
+            self._queue.put_nowait(('line', (bat_name, run_id, stream, line)))
         except queue.Full:
             self.dropped_lines += 1
 
-    def run_started(self, run_id: str, bat_path: str, start_timestamp: float):
-        self._queue.put(('run_started', (run_id, bat_path, start_timestamp)))
+    def run_started(self, bat_name: str, run_id: str, bat_path: str, start_timestamp: float):
+        self._queue.put(('run_started', (bat_name, run_id, bat_path, start_timestamp)))
 
     def run_ended(self, run_id: str, end_timestamp: float, return_code: int, stop_reason: str):
         self._queue.put(('run_ended', (run_id, end_timestamp, return_code, stop_reason)))
@@ -196,15 +256,15 @@ class DbWriter:
 
     def _write(self, client, kind, args):
         if kind == 'line':
-            run_id, stream, line = args
+            bat_name, run_id, stream, line = args
             client.insert_record(table_name=DB_TABLE_OUTPUT,
-                                 column_names=['run_id', 'stream', 'line'],
-                                 column_values=[run_id, stream, line])
+                                 column_names=['bat_name', 'run_id', 'stream', 'line'],
+                                 column_values=[bat_name, run_id, stream, line])
         elif kind == 'run_started':
-            run_id, bat_path, start_timestamp = args
+            bat_name, run_id, bat_path, start_timestamp = args
             client.insert_record(table_name=DB_TABLE_RUNS,
-                                 column_names=['run_id', 'bat_path', 'start_timestamp'],
-                                 column_values=[run_id, bat_path, start_timestamp])
+                                 column_names=['bat_name', 'run_id', 'bat_path', 'start_timestamp'],
+                                 column_values=[bat_name, run_id, bat_path, start_timestamp])
         elif kind == 'run_ended':
             run_id, end_timestamp, return_code, stop_reason = args
             for (record_id,) in client.get_records(table_name=DB_TABLE_RUNS,
@@ -245,13 +305,14 @@ class DbWriter:
                 self._queue.task_done()
 
 
-# --- the process manager ------------------------------------------------------
-class BatProcessManager:
-    def __init__(self, log, db_port: int):
+# --- one supervised bat ---------------------------------------------------------
+class BatProcess:
+    def __init__(self, name: str, settings: dict, log, db: DbWriter, job):
+        self.name = name
+        self.settings = settings
         self._log = log
-        self._db = DbWriter(log=log, db_port=db_port)
-        self._db.close_unfinished_runs()
-        self._job = KillOnCloseJob() if KILL_BAT_IF_SERVICE_DIES else None
+        self._db = db
+        self._job = job
 
         self._op_lock = threading.Lock()     # serializes start / stop / restart
         self._state_lock = threading.Lock()  # protects the fields below (held only briefly)
@@ -267,14 +328,15 @@ class BatProcessManager:
         self._user_actions = 0               # bumped by every user action; cancels pending auto-restarts
         self._shutting_down = False
 
-        # Windows passes the "ignore Ctrl-C" flag on to child processes; clear it
-        # so that the bat (and its children) can be stopped with Ctrl-C.
-        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+    @property
+    def bat_path(self) -> str:
+        return os.path.abspath(self.settings['bat_path'])
 
-    # ---------------- public API (used by the control endpoints) --------------
+    # ---------------- public API ------------------------------------------------
     def status(self) -> dict:
         with self._state_lock:
-            return {'state': self._state,
+            return {'name': self.name,
+                    'state': self._state,
                     'pid': self._popen.pid if self._popen else None,
                     'run_id': self._run_id,
                     'started_at': self._started_at,
@@ -282,10 +344,9 @@ class BatProcessManager:
                     'last_return_code': self._last_return_code,
                     'last_stop_reason': self._last_stop_reason,
                     'last_error': self._last_error,
-                    'bat_path': os.path.abspath(BAT_PATH),
-                    'auto_restart_on_exit': AUTO_RESTART_ON_EXIT,
-                    'db_pending_writes': self._db.pending,
-                    'db_dropped_lines': self._db.dropped_lines}
+                    'bat_path': self.bat_path,
+                    'autostart': self.settings['autostart'],
+                    'auto_restart_on_exit': self.settings['auto_restart_on_exit']}
 
     def start(self, user_action: bool = True) -> dict:
         with self._op_lock:
@@ -308,15 +369,14 @@ class BatProcessManager:
             return self._start()
 
     def shutdown(self):
-        """Called on framework exit: stop the bat and flush pending DB writes."""
+        """Called on framework exit: stop the bat and never start it again."""
         with self._op_lock:
             self._shutting_down = True
             self._stop('framework_exit')
-        self._db.flush()
 
     # ---------------- internals -----------------------------------------------
     def _result(self, ok: bool, message: str) -> dict:
-        return {'ok': ok, 'message': message, 'status': self.status()}
+        return {'ok': ok, 'message': f'{self.name}: {message}', 'status': self.status()}
 
     def _start(self) -> dict:
         if self._shutting_down:
@@ -324,12 +384,13 @@ class BatProcessManager:
         if self._state != 'stopped':
             return self._result(True, f'already {self._state}')
 
+        settings = self.settings
+        bat_path = self.bat_path
         try:
-            if REWRITE_BAT_ON_EACH_LAUNCH:
+            if settings['contents'] is not None and settings['rewrite_on_each_launch']:
                 from ._template_prerequsite_write_bat import write_bat
-                write_bat()
+                write_bat(bat_path, settings['contents'])
 
-            bat_path = os.path.abspath(BAT_PATH)
             if not os.path.isfile(bat_path):
                 raise FileNotFoundError(f'bat file not found: {bat_path}')
 
@@ -344,14 +405,14 @@ class BatProcessManager:
                                      stdin=subprocess.PIPE,
                                      stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE,
-                                     cwd=os.path.abspath(BAT_CWD) if BAT_CWD else os.path.dirname(bat_path),
+                                     cwd=os.path.abspath(settings['cwd']) if settings['cwd'] else os.path.dirname(bat_path),
                                      env=env,
                                      creationflags=subprocess.CREATE_NEW_CONSOLE,
                                      startupinfo=startupinfo)
             if self._job:
                 self._job.assign(popen)
         except Exception as e:
-            self._log.error(f'Could not start the bat:\n{format_exc(chain=False)}')
+            self._log.error(f'[{self.name}] could not start the bat:\n{format_exc(chain=False)}')
             with self._state_lock:
                 self._last_error = str(e)
             return self._result(False, f'start failed: {e}')
@@ -368,11 +429,11 @@ class BatProcessManager:
             self._pending_stop_reason = None
             self._last_error = None
 
-        self._db.run_started(run_id, bat_path, started_at)
-        self._log.info(f'Started {bat_path} with PID {popen.pid}, run_id {run_id}')
+        self._db.run_started(self.name, run_id, bat_path, started_at)
+        self._log.info(f'[{self.name}] started {bat_path} with PID {popen.pid}, run_id {run_id}')
 
-        readers = [threading.Thread(target=self._read_stream, args=(popen, name, run_id), daemon=True)
-                   for name in ('stdout', 'stderr')]
+        readers = [threading.Thread(target=self._read_stream, args=(popen, stream_name, run_id), daemon=True)
+                   for stream_name in ('stdout', 'stderr')]
         for reader in readers:
             reader.start()
         threading.Thread(target=self._wait_for_exit, args=(popen, run_id, readers, exited_event),
@@ -390,7 +451,7 @@ class BatProcessManager:
         if already_stopped:
             return self._result(True, 'already stopped')
 
-        self._log.info(f'Stopping PID {popen.pid} ({reason}) with Ctrl-C ...')
+        self._log.info(f'[{self.name}] stopping PID {popen.pid} ({reason}) with Ctrl-C ...')
         try:
             subprocess.run([sys.executable, '-c', _CTRL_C_HELPER, str(popen.pid)],
                            creationflags=subprocess.CREATE_NO_WINDOW,
@@ -399,10 +460,11 @@ class BatProcessManager:
             popen.stdin.write(b'Y\r\n')
             popen.stdin.flush()
         except Exception as e:
-            self._log.warning(f'Ctrl-C delivery problem: {e}')
+            self._log.warning(f'[{self.name}] Ctrl-C delivery problem: {e}')
 
-        if not exited_event.wait(timeout=STOP_GRACE_S):
-            self._log.warning(f'PID {popen.pid} still alive after {STOP_GRACE_S}s, killing the process tree')
+        grace_s = self.settings['stop_grace_s']
+        if not exited_event.wait(timeout=grace_s):
+            self._log.warning(f'[{self.name}] PID {popen.pid} still alive after {grace_s}s, killing the process tree')
             with self._state_lock:
                 self._pending_stop_reason = f'{reason}+killed'
             self._kill_tree(popen.pid)
@@ -425,11 +487,13 @@ class BatProcessManager:
         psutil.wait_procs(processes, timeout=5)
 
     def _read_stream(self, popen, stream_name: str, run_id: str):
-        prefix = "\x1b[32;1mBAT\x1b[0m:" if stream_name == 'stdout' else "\x1b[31;1mBAT\x1b[0m:"
+        color = '32' if stream_name == 'stdout' else '31'
+        prefix = f"\x1b[{color};1m{self.name}\x1b[0m:"
+        encoding = self.settings['output_encoding']
         stream = getattr(popen, stream_name)
         for raw in iter(stream.readline, b''):
-            line = raw.decode(OUTPUT_ENCODING, errors='replace').rstrip('\r\n')
-            self._db.add_line(run_id, stream_name, line)
+            line = raw.decode(encoding, errors='replace').rstrip('\r\n')
+            self._db.add_line(self.name, run_id, stream_name, line)
             if ECHO_TO_CONSOLE:
                 try:
                     print(prefix + line, flush=True)
@@ -453,15 +517,52 @@ class BatProcessManager:
         exited_event.set()
 
         self._db.run_ended(run_id, datetime.now().timestamp(), return_code, stop_reason)
-        self._log.info(f'Run {run_id} ended with return code {return_code} ({stop_reason})')
+        self._log.info(f'[{self.name}] run {run_id} ended with return code {return_code} ({stop_reason})')
 
-        if AUTO_RESTART_ON_EXIT and stop_reason == 'exited' and not self._shutting_down:
-            self._log.info(f'Auto-restart in {AUTO_RESTART_DELAY_S}s ...')
-            time.sleep(AUTO_RESTART_DELAY_S)
+        if self.settings['auto_restart_on_exit'] and stop_reason == 'exited' and not self._shutting_down:
+            delay_s = self.settings['auto_restart_delay_s']
+            self._log.info(f'[{self.name}] auto-restart in {delay_s}s ...')
+            time.sleep(delay_s)
             with self._op_lock:
                 # skip if the user pressed any button meanwhile, or the framework is exiting
                 if self._user_actions == user_actions_snapshot and not self._shutting_down:
                     self._start()
+
+
+# --- all supervised bats ----------------------------------------------------------
+class BatRunner:
+    def __init__(self, log, db_port: int):
+        self._log = log
+        self._db = DbWriter(log=log, db_port=db_port)
+        self._db.close_unfinished_runs()
+        job = KillOnCloseJob() if KILL_BATS_IF_SERVICE_DIES else None
+        self.bats = {name: BatProcess(name=name, settings=settings, log=log, db=self._db, job=job)
+                     for name, settings in get_bat_settings().items()}
+        self.shut_down = False
+
+        # Windows passes the "ignore Ctrl-C" flag on to child processes; clear it
+        # so that the bats (and their children) can be stopped with Ctrl-C.
+        ctypes.windll.kernel32.SetConsoleCtrlHandler(None, False)
+
+    def status(self) -> dict:
+        return {'bats': [bat.status() for bat in self.bats.values()],
+                'db_pending_writes': self._db.pending,
+                'db_dropped_lines': self._db.dropped_lines}
+
+    def autostart(self):
+        for bat in self.bats.values():
+            if bat.settings['autostart']:
+                bat.start(user_action=False)
+
+    def shutdown(self):
+        """Stop all bats in parallel (one grace period in total), then flush the DB writes."""
+        self.shut_down = True
+        threads = [threading.Thread(target=bat.shutdown) for bat in self.bats.values()]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        self._db.flush()
 
 
 # @register_worker(worker_cycle_time_s=0,
@@ -479,37 +580,34 @@ class Worker(WorkerBootstrap):
 
     def work(self) -> int:
         '''
-        Runs until the framework exits; the bat itself is started/stopped by the manager.
+        Runs until the framework exits; the bats are started/stopped by the BatRunner.
         Returns: an integer which signifies the success of the worker [0,1]
         '''
-        manager = None
+        runner = None
         try:
             self._log.info('Starting service ...')
 
             stop_event = threading.Event()
-            manager = BatProcessManager(log=self._log,
-                                        db_port=self.config.get(reload=True)['db_ops_port'])
+            runner = BatRunner(log=self._log,
+                               db_port=self.config.get(reload=True)['db_ops_port'])
 
             service = Flask(__name__)
 
-            @service.get('/status')
-            def status():
-                return jsonify(manager.status())
+            @service.get('/bats')
+            def bats_status():
+                return jsonify(runner.status())
 
-            @service.post('/start')
-            def start():
-                return jsonify(manager.start())
-
-            @service.post('/stop')
-            def stop():
-                return jsonify(manager.stop())
-
-            @service.post('/restart')
-            def restart():
-                return jsonify(manager.restart())
+            @service.post('/bats/<bat_name>/<action>')
+            def bat_action(bat_name, action):
+                bat = runner.bats.get(bat_name)
+                if bat is None:
+                    return jsonify({'ok': False, 'message': f'unknown bat {bat_name}'}), 404
+                if action not in ('start', 'stop', 'restart'):
+                    return jsonify({'ok': False, 'message': f'unknown action {action}'}), 400
+                return jsonify(getattr(bat, action)())
 
             def handle_shutdown():
-                manager.shutdown()
+                runner.shutdown()
                 stop_event.set()
 
             # start exit file watcher
@@ -517,30 +615,30 @@ class Worker(WorkerBootstrap):
                              args=(self._log, self.should_exit, handle_shutdown),
                              daemon=True).start()
 
-            # Start Waitress in a DAEMON thread so it doesn't block the exit
-            threading.Thread(target=serve,
-                             kwargs={'app': service,
-                                     'host': '127.0.0.1',
-                                     'port': CONTROL_PORT,
-                                     'threads': 6},
-                             daemon=True).start()
+            # create_server binds the port here, so a busy port fails loudly
+            # (instead of the web page silently talking to another process)
+            server = create_server(service,
+                                   host='127.0.0.1',
+                                   port=CONTROL_PORT,
+                                   threads=max(6, 2 * len(runner.bats) + 2))
+            threading.Thread(target=server.run, daemon=True).start()
 
-            if AUTOSTART:
-                manager.start(user_action=False)
+            runner.autostart()
 
             # Keep this thread alive until handle_shutdown is called
             while not stop_event.is_set():
                 stop_event.wait(timeout=1.0)
 
+            server.close()
             self._log.info('Service closed successfully')
             return 0
         except:
             self._log.error(f'Service failed:\n{format_exc(chain=False)}')
             return 1
         finally:
-            # never leave the bat running behind a dead service
-            if manager is not None and not manager._shutting_down:
-                manager.shutdown()
+            # never leave the bats running behind a dead service
+            if runner is not None and not runner.shut_down:
+                runner.shutdown()
 
 if __name__ == '__main__':
     exit(Worker().work())

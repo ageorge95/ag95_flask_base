@@ -1,5 +1,5 @@
 '''
-Template prerequisite: (re)write the .bat file run by `_template_service_bat_runner.py`.
+Template prerequisite: write the .bat files of `_template_service_bat_runner.py`.
 
 Runs once, immediately before the bat-runner service is launched, when referenced as:
 
@@ -9,12 +9,9 @@ Runs once, immediately before the bat-runner service is launched, when reference
     class Worker(WorkerBootstrap):
         ...
 
-The target path is `BAT_PATH` from the service module (single source of truth).
-`write_bat()` is also used by the service when `REWRITE_BAT_ON_EACH_LAUNCH` is
-enabled (rewrite on every start/restart from the web page).
-
-If you run a pre-written .bat that must not be overwritten, simply do not
-reference this prerequisite.
+It writes every bat in the service's `BATS` that defines `contents`; bats
+without `contents` are pre-written and never touched. `write_bat()` is also used
+by the service for bats with `rewrite_on_each_launch` enabled.
 
 Run standalone for development/testing:
 
@@ -27,27 +24,8 @@ AI agents / users: keep this file as a reference and do not delete it.
 
 import os
 
-# Build the contents from configuration.json / environment if needed (see the
-# NoSSD START.bat example). Reminder: stdin is a pipe, so avoid `timeout` and
-# `pause`; use `ping -n <seconds+1> 127.0.0.1 >nul` for delays.
-BAT_CONTENTS = r'''@echo off
-TITLE bat_runner_demo
-echo Demo bat started in %CD%
-set /a i=0
-:loop
-set /a i+=1
-echo [%TIME%] tick %i%
-if %i% EQU 1 echo [%TIME%] this line goes to stderr 1>&2
-ping -n 3 127.0.0.1 >nul
-goto loop
-'''
 
-
-def write_bat(bat_path: str = None, bat_contents: str = BAT_CONTENTS) -> str:
-    if bat_path is None:
-        from ._template_service_bat_runner import BAT_PATH
-        bat_path = BAT_PATH
-
+def write_bat(bat_path: str, bat_contents: str) -> str:
     bat_path = os.path.abspath(bat_path)
     os.makedirs(os.path.dirname(bat_path), exist_ok=True)
 
@@ -59,7 +37,13 @@ def write_bat(bat_path: str = None, bat_contents: str = BAT_CONTENTS) -> str:
 
 def main() -> int:
     try:
-        print(f'bat written at {write_bat()}')
+        from ._template_service_bat_runner import get_bat_settings
+
+        for bat_name, settings in get_bat_settings().items():
+            if settings['contents'] is None:
+                print(f'{bat_name}: pre-written bat, left untouched: {settings["bat_path"]}')
+            else:
+                print(f'{bat_name}: bat written at {write_bat(settings["bat_path"], settings["contents"])}')
         return 0
     except Exception as exc:
         print(f'Prerequisite failed: {exc}')
