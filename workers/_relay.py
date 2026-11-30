@@ -242,8 +242,15 @@ def start_workers_relay():
             # NOTE: the db ops service is always closed last, so that workers which
             #       are still finishing up their final db writes are not cut off
             services = [_ for _ in WORKERS if _.worker_cycle_time_s == 0]
-            for cls in [_ for _ in services if not _.worker_module.endswith('_service_db_ops')]:
+            other_services = [_ for _ in services if not _.worker_module.endswith('_service_db_ops')]
+            for cls in other_services:
                 cls().exit()
+
+            # wait (bounded) for the other services to actually finish before closing the db ops service
+            deadline = time.time() + 60
+            while (time.time() < deadline
+                   and any(worker_manager.is_busy(_.worker_name) for _ in other_services)):
+                time.sleep(0.1)
 
             for cls in [_ for _ in services if _.worker_module.endswith('_service_db_ops')]:
                 cls().exit()
