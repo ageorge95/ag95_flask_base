@@ -9,6 +9,9 @@ supporting infrastructure (loader, bootstrap, templates).
   imports every `.py` module.
 - Modules decorated with `@register_worker(...)` add a `Worker` class to the
   global `WORKERS` list.
+- `@register_worker(...)` also accepts an optional `cold_start_delay_s=N`
+  (default 0): with `N > 0` the worker postpones its first start until N
+  seconds after the relay started (see "Cold start delay").
 - `WORKERS` is consumed by `workers/_relay.py` and by route-level
   prerequisites (`register_worker_prerequisite`).
 - Modules whose name starts with `_` are still imported, but do not print a
@@ -48,11 +51,21 @@ supporting infrastructure (loader, bootstrap, templates).
 1. **Start from `workers/_template_worker.py`** — copy and rename
    (e.g. `worker_my_task.py`).
 2. Set `worker_cycle_time_s`, `worker_name`, `worker_timeout_s` in
-   `@register_worker(...)`.
+   `@register_worker(...)`. Optionally add `cold_start_delay_s=N`
+   (see "Cold start delay" below).
 3. Add `@register_worker_prerequisite([...])` if preparation is needed.
 4. Implement `work()` (return `0` on success, `1` on failure); respect
    `self.should_exit()`.
 5. Run standalone for development: `python -m workers.worker_my_task`.
+
+### Cold start delay
+
+`@register_worker(...)` accepts an optional `cold_start_delay_s=N`
+(default `0`). When set to `N > 0`, the worker postpones its first start
+(the first launch of its worker process) until `N` seconds have passed
+since the relay started; the first start may happen later if the worker
+only becomes eligible later. The delay applies only to the first start.
+Existing worker templates do not set it, so nothing changes for them.
 
 ### Notification START/END and staggered delays
 

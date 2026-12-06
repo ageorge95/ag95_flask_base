@@ -72,6 +72,43 @@ def _get_db_client(port: int) -> SqLiteDbWrapperServiceClient:
     return _db_client
 
 
+# Cold start delay support (see the cold_start_delay_s argument of
+# register_worker in workers/_loader.py):
+# a worker declared with cold_start_delay_s=N postpones its first start
+# (the first launch of its worker process) until N seconds have passed
+# since the relay started. By default (0) there is no delay.
+_RELAY_START_TIME = time.time()
+_worker_cold_start_done = set()
+
+
+def _get_cold_start_delay_s(cls):
+    """
+    Return the cold_start_delay_s declared for the worker (0 by default).
+    """
+    return getattr(cls, 'worker_cold_start_delay_s', 0) or 0
+
+
+def _wait_for_cold_start(cls, worker_name):
+    """
+    If this is the first start of the worker and the worker declared a
+    cold_start_delay_s > 0, block until cold_start_delay_s seconds have
+    passed since the relay started.
+    """
+    delay_s = _get_cold_start_delay_s(cls)
+    if not delay_s or delay_s <= 0:
+        return
+    if worker_name in _worker_cold_start_done:
+        return
+    deadline = _RELAY_START_TIME + delay_s
+    remaining_s = deadline - time.time()
+    if remaining_s > 0:
+        _log.info(f'Cold start delay for worker {worker_name}: '
+                  f'first start postponed, waiting {remaining_s:.1f}s')
+        time.sleep(remaining_s)
+    # the cold start delay window has elapsed, so the first start is due
+    _worker_cold_start_done.add(worker_name)
+
+
 def _run_worker_prerequisites(cls) -> int:
     """
     Run (synchronously, blocking) any prerequisite declared on a worker via
@@ -152,6 +189,11 @@ def _detached_execution(cls, force: bool = False):
         timestamp_start = datetime.now().timestamp()
         if force or (timestamp_start - worker__last_exec_timestamp) > worker_cycle_time_s:
 
+            # a worker with cold_start_delay_s=N postpones its first start
+            # (the first launch of its worker process) until N seconds
+            # have passed since the relay started
+            _wait_for_cold_start(cls, worker_name)
+
             _log.info(f'Starting worker process for: {worker_name}')
 
             p = subprocess.Popen([sys.executable,
@@ -201,6 +243,10 @@ def _detached_execution(cls, force: bool = False):
         worker_manager.remove_worker(worker_name=worker_name)
 
 def start_workers_relay():
+    # the cold start window of workers with a cold_start_delay_s starts now
+    global _RELAY_START_TIME
+    _RELAY_START_TIME = time.time()
+
     if DO_NOT_RUN_ANY_WORKER_BOOL:
         return
 

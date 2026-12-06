@@ -10,7 +10,20 @@ def register_worker(_cls=None,
                     worker_cycle_time_s,
                     worker_name,
                     worker_timeout_s=None,
-                    worker_prerequisites=None):
+                    worker_prerequisites=None,
+                    cold_start_delay_s=0):
+    """
+    Decorator to register a worker class.
+
+    :param worker_cycle_time_s: cycle time of the worker (0 for services)
+    :param worker_name: name of the worker
+    :param worker_timeout_s: optional timeout (seconds) of a worker process
+    :param worker_prerequisites: optional list of prerequisite modules
+        run (one-shot, synchronously) before this worker is launched
+    :param cold_start_delay_s: optional delay (seconds, 0 by default) that
+        postpones the first start of the worker until this many seconds
+        have passed since the relay started
+    """
     def decorator(cls):
 
         # opt-out support
@@ -23,6 +36,12 @@ def register_worker(_cls=None,
         cls.worker_name = worker_name
         cls.worker_module = cls.__module__
         cls.worker_timeout_s = worker_timeout_s
+
+        # attach the cold start delay (0 by default: the first start of
+        # the worker is not delayed). The relay reads this attribute to
+        # postpone the first start of the worker until
+        # cold_start_delay_s seconds have passed since the relay started.
+        cls.worker_cold_start_delay_s = cold_start_delay_s
 
         # attach worker prerequisites (one-shot preparation helpers that
         # run immediately before this worker is launched)
