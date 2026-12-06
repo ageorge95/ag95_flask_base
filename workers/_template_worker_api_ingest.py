@@ -10,7 +10,7 @@ How to use:
 3. Adapt URL, parsing and table schema.
 
 See also: `_template_worker.py`, `_template_worker_config_http.py`,
-`_template_worker_db_notify.py`.
+`_template_worker_db_notify_start_end.py`, `_template_worker_db_notify_events.py`.
 """
 
 import os

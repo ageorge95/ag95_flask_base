@@ -9,8 +9,8 @@ How to use:
 2. Set cycle time / name / timeout in `@register_worker(...)`.
 3. Adapt config keys, endpoints and success criteria.
 
-See also: `_template_worker.py`, `_template_worker_db_notify.py`,
-`_template_worker_api_ingest.py`.
+See also: `_template_worker.py`, `_template_worker_db_notify_start_end.py`,
+`_template_worker_db_notify_events.py`, `_template_worker_api_ingest.py`.
 """
 
 import os

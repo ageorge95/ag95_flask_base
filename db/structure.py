@@ -17,7 +17,9 @@ database_structure = [
 # EXAMPLE TABLES (commented out) — copy/adapt when you add a feature.
 # Table names below match the placeholder names used in the template files
 # (server/routes/_template_route_db_client.py, _template_route_render_table.py,
-#  workers/_template_worker_db_notify.py, workers/_template_worker_api_ingest.py,
+#  workers/_template_worker_db_notify_start_end.py,
+#  workers/_template_worker_db_notify_events.py,
+#  workers/_template_worker_api_ingest.py,
 #  workers/_template_service_bat_runner.py).
 # Column types commonly used: 'TEXT', 'INTEGER', 'REAL', 'JSON' (JSON text).
 # ===========================================================================
@@ -29,7 +31,8 @@ database_structure = [
 #                                      column_type='INTEGER'),
 #                      SqLiteColumnDef(column_name='value',
 #                                      column_type='REAL')]},
-#     # Used by _template_worker_db_notify.py
+#     # Used by _template_worker_db_notify_start_end.py and
+#     # _template_worker_db_notify_events.py
 #     {'table_name': 'my_items',
 #      'max_history_s': 7 * 24 * 60 * 60,
 #      'columns_def': [SqLiteColumnDef(column_name='name',

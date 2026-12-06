@@ -25,9 +25,12 @@ supporting infrastructure (loader, bootstrap, templates).
 - `_template_service.py` — template for HTTP services running inside a worker.
 - `_template_prerequsite.py` — template for one-shot prerequisite tasks.
 - `_template_worker_config_http.py` — worker example: config reload, role checks, HTTP calls.
-- `_template_worker_db_notify.py` — worker example: DB read/write + state-change notifications.
-  Notifications follow the `notification_START` / `notification_END` principle
-  (see "Notification START/END and staggered delays" below).
+- `_template_worker_db_notify_start_end.py` — worker example: DB read/write +
+  state-change notifications (the `notification_START` / `notification_END`
+  variant).
+- `_template_worker_db_notify_events.py` — worker example: DB read/write +
+  state-change notification events (every state change sends a notification;
+  the staggered delays still apply).
 - `_template_worker_api_ingest.py` — worker example: fetch external API, parse, store in DB.
 - `_template_service_multi_endpoint.py` — service example: multiple endpoints, backend, shutdown, locking.
 - `_template_service_bat_runner.py` — service example: run several `.bat` files (one hidden console
@@ -53,7 +56,7 @@ supporting infrastructure (loader, bootstrap, templates).
 
 ### Notification START/END and staggered delays
 
-`workers/_template_worker_db_notify.py` implements the notification
+`workers/_template_worker_db_notify_start_end.py` implements the notification
 principle:
 
 Note: the example DB tables used by this worker (`my_items`,
@@ -85,6 +88,20 @@ Rules:
   already offline) does not trigger a new `notification_START`. A bad
   period whose `notification_START` was blocked (not sent) and is then
   followed by recovery is dropped silently.
+
+### Notification events only (state changes)
+
+`workers/_template_worker_db_notify_events.py` implements the events-only
+variant: a notification (event) is sent only when something changes,
+i.e. when the computed state differs from the last seen state. There is
+no `notification_START` / `notification_END` pairing: every state change
+is an event, including changes inside a bad period and recovery back to
+ok. The staggered delay logic still applies to these events: after a
+notification is sent, another notification cannot be sent until the
+delay conditions are met (the delay sequence is
+`[30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]`; a new notification
+within the grace period after the current delay window elapsed advances
+the sequence to the next step, later ones reset it).
 
 ## Creating a new service
 

@@ -1,4 +1,4 @@
-"""Template worker: DB read/write + state-change notification (starter scaffold).
+"""Template worker: DB read/write + state-change notification (START -> END).
 
 Companion to `_template_worker.py`. Shows a worker that queries the DB service,
 detects a state change, applies a staggered delay to notification_START events
@@ -22,13 +22,17 @@ The delay state (timestamp of the last notification_START and the current
 delay index) is kept in the `my_notifications` DB table, so it survives
 restarts of the framework.
 
+This is the START -> END variant. For a variant that sends an event on
+every state change (no START/END pairing), see
+`_template_worker_db_notify_events.py`.
+
 How to use:
 1. Copy and rename (e.g. `worker_notify_my_state.py`).
 2. Set cycle time / name / timeout in `@register_worker(...)`.
 3. Adapt table names, state logic and notification endpoint.
 
-See also: `_template_worker.py`, `_template_worker_config_http.py`,
-`_template_worker_api_ingest.py`.
+See also: `_template_worker.py`, `_template_worker_db_notify_events.py`,
+`_template_worker_config_http.py`, `_template_worker_api_ingest.py`.
 """
 
 import os

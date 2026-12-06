@@ -19,8 +19,8 @@ Conventions:
 AI agents / users: always start new workers from this file. Keep it as a
 reference and do not delete it.
 
-See also: `_template_worker_config_http.py`, `_template_worker_db_notify.py`,
-`_template_worker_api_ingest.py`.
+See also: `_template_worker_config_http.py`, `_template_worker_db_notify_start_end.py`,
+`_template_worker_db_notify_events.py`, `_template_worker_api_ingest.py`.
 """
 
 import os
