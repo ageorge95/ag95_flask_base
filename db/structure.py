@@ -10,7 +10,15 @@ database_structure = [
                      SqLiteColumnDef(column_name='exec_return_code',
                                      column_type='INTEGER'),
                      SqLiteColumnDef(column_name='exec_duration_s',
-                                     column_type='INTEGER')]}
+                                     column_type='INTEGER')]},
+    {'table_name': 'worker_requests',
+     'max_history_s': 1 * 24 * 60 * 60,
+     'columns_def': [SqLiteColumnDef(column_name='worker_name',
+                                     column_type='TEXT'),
+                     SqLiteColumnDef(column_name='requested_at',
+                                     column_type='REAL'),
+                     SqLiteColumnDef(column_name='fulfilled_at',
+                                     column_type='REAL')]}
 ]
 
 # ===========================================================================

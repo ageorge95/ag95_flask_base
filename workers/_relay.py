@@ -262,6 +262,91 @@ def _detached_execution(cls, force: bool = False):
     finally:
         worker_manager.remove_worker(worker_name=worker_name)
 
+def _sweep_worker_requests():
+    """
+    Sweep for worker_requests rows that are still unfulfilled (fulfilled_at IS NULL)
+    and run each requested worker exactly once via _detached_execution(cls, force=True).
+
+    This is the only place (besides the cycle-based sweep) where _detached_execution
+    is invoked: the main-process relay is the sole owner of worker execution.
+    Waitress routes only insert a request row and poll workers_status until the
+    worker has run after the request was made.
+    """
+    try:
+        with open('configuration.json', 'r') as f:
+            config = json.load(f)
+    except Exception as e:
+        _log.error(f'Unable to read configuration.json for worker request sweep: {e}')
+        return
+
+    client = _get_db_client(config['db_ops_port'])
+
+    pending = client.get_records(table_name='worker_requests',
+                                 select_values=['ID', 'worker_name', 'requested_at'],
+                                 where_statement='fulfilled_at IS NULL',
+                                 order='ASC',
+                                 order_by='ID')
+    if not pending:
+        return
+
+    workers_by_name = {cls.worker_name: cls for cls in WORKERS}
+    dispatched_this_sweep = set()
+    now = datetime.now().timestamp()
+
+    for record in pending:
+        record_id = record[0]
+        worker_name = record[1]
+        requested_at = record[2]
+
+        cls = workers_by_name.get(worker_name)
+        if cls is None:
+            # the worker does not exist: nothing can ever satisfy this request
+            _log.warning(f'Worker request sweep: unknown worker {worker_name!r}, '
+                         f'marking request {record_id} fulfilled.')
+            client.update_record(table_name='worker_requests',
+                                 record_ID=record_id,
+                                 data={'fulfilled_at': now})
+            continue
+
+        # already satisfied by a run that finished after this request was made?
+        already_ran = client.get_records(
+            table_name='workers_status',
+            select_values=['exec_timestamp'],
+            where_statement=(f"worker_name == '{worker_name}' "
+                             f"AND exec_timestamp > {requested_at}"),
+            order='DESC',
+            limit=1)
+        if already_ran:
+            client.update_record(table_name='worker_requests',
+                                 record_ID=record_id,
+                                 data={'fulfilled_at': now})
+            continue
+
+        if worker_name in dispatched_this_sweep:
+            # a run for this worker is already in flight (or just finished) this sweep
+            client.update_record(table_name='worker_requests',
+                                 record_ID=record_id,
+                                 data={'fulfilled_at': now})
+            continue
+
+        if worker_manager.is_busy(worker_name):
+            # leave it for the next sweep
+            continue
+
+        dispatched_this_sweep.add(worker_name)
+        _log.info(f'Worker request sweep: running worker {worker_name!r} '
+                  f'(requested at {requested_at})')
+        try:
+            _detached_execution(cls, force=True)
+        except Exception as e:
+            # _detached_execution logs its own errors; mark the request fulfilled
+            # anyway so waiting routes do not stall forever on a broken worker.
+            _log.error(f'Worker request sweep: worker {worker_name!r} raised: {e}')
+        client.update_record(table_name='worker_requests',
+                             record_ID=record_id,
+                             data={'fulfilled_at': now})
+
+
 def start_workers_relay():
     # the cold start window of workers with a cold_start_delay_s starts now
     global _RELAY_START_TIME
@@ -287,6 +372,10 @@ def start_workers_relay():
             if not worker_manager.is_busy(cls.worker_name):
                 t = threading.Thread(target=_detached_execution,args=(cls,))
                 t.start()
+
+        # run workers that routes requested as prerequisites (sole owner of
+        # worker execution: the detached waitress subprocess only requests + polls)
+        _sweep_worker_requests()
 
         # time to close all open workers and exit the loop
         if os.path.isfile('exit'):
