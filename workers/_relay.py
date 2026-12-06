@@ -93,20 +93,37 @@ def _wait_for_cold_start(cls, worker_name):
     If this is the first start of the worker and the worker declared a
     cold_start_delay_s > 0, block until cold_start_delay_s seconds have
     passed since the relay started.
+
+    The sleep is done in small increments so that an early exit (framework-wide
+    via the 'exit' file or per-worker via the 'exit_{worker_name}' file) can
+    break the timer and allow the worker to exit gracefully instead of being
+    stuck for the whole cold_start_delay_s.
+
+    Returns True if the cold start delay elapsed normally, False if it was
+    aborted early because an exit file is present.
     """
     delay_s = _get_cold_start_delay_s(cls)
     if not delay_s or delay_s <= 0:
-        return
+        return True
     if worker_name in _worker_cold_start_done:
-        return
+        return True
     deadline = _RELAY_START_TIME + delay_s
     remaining_s = deadline - time.time()
     if remaining_s > 0:
         _log.info(f'Cold start delay for worker {worker_name}: '
                   f'first start postponed, waiting {remaining_s:.1f}s')
-        time.sleep(remaining_s)
+        exit_file = f'exit_{worker_name}'
+        while time.time() < deadline:
+            # framework-wide exit (user typed 'exit' in the console)
+            # or per-worker exit (cls().exit() was called for this worker)
+            if os.path.isfile('exit') or os.path.isfile(exit_file):
+                _log.info(f'Cold start delay for worker {worker_name}: '
+                          f'aborting early, exit file present')
+                return False
+            time.sleep(min(0.5, deadline - time.time()))
     # the cold start delay window has elapsed, so the first start is due
     _worker_cold_start_done.add(worker_name)
+    return True
 
 
 def _run_worker_prerequisites(cls) -> int:
@@ -192,7 +209,10 @@ def _detached_execution(cls, force: bool = False):
             # a worker with cold_start_delay_s=N postpones its first start
             # (the first launch of its worker process) until N seconds
             # have passed since the relay started
-            _wait_for_cold_start(cls, worker_name)
+            if not _wait_for_cold_start(cls, worker_name):
+                # aborted early because the framework is exiting: do not
+                # launch the worker subprocess, just let this thread finish
+                return 0
 
             _log.info(f'Starting worker process for: {worker_name}')
 
