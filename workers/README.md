@@ -26,6 +26,8 @@ supporting infrastructure (loader, bootstrap, templates).
 - `_template_prerequsite.py` — template for one-shot prerequisite tasks.
 - `_template_worker_config_http.py` — worker example: config reload, role checks, HTTP calls.
 - `_template_worker_db_notify.py` — worker example: DB read/write + state-change notifications.
+  Notifications follow the `notification_START` / `notification_END` principle
+  (see "Notification START/END and staggered delays" below).
 - `_template_worker_api_ingest.py` — worker example: fetch external API, parse, store in DB.
 - `_template_service_multi_endpoint.py` — service example: multiple endpoints, backend, shutdown, locking.
 - `_template_service_bat_runner.py` — service example: run several `.bat` files (one hidden console
@@ -48,6 +50,41 @@ supporting infrastructure (loader, bootstrap, templates).
 4. Implement `work()` (return `0` on success, `1` on failure); respect
    `self.should_exit()`.
 5. Run standalone for development: `python -m workers.worker_my_task`.
+
+### Notification START/END and staggered delays
+
+`workers/_template_worker_db_notify.py` implements the notification
+principle:
+
+Note: the example DB tables used by this worker (`my_items`,
+`my_notifications`) are defined (commented out) in `db/structure.py`;
+enable them to run the worker against a real DB.
+
+- `notification_START`: the start of something to be notified of, like a
+  low temperature, or an offline device.
+- `notification_END`: the recovery of that notification, where everything
+  is back to normal.
+
+Rules:
+
+- A `notification_END` can be sent with 0 delay (immediately) once a
+  `notification_START` was sent for the current bad period.
+- After a `notification_START` is sent, another `notification_START`
+  cannot be sent until the delay conditions are met. The delay sequence is
+  `[30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]`.
+- A new `notification_START` that happens within the grace period
+  (`RECOVERY_TIME_S` = 15 min) after the current delay window is allowed
+  and advances the delay sequence to the next step; a new
+  `notification_START` that happens later resets the sequence to 30 min.
+- The delay state (timestamp of the last `notification_START` and the
+  current delay index) is stored in the `my_notifications` table
+  (columns `notification_start_ts` and `notification_delay_idx`), so it
+  survives framework restarts.
+- Only `ok` ↔ `bad` transitions start/end a notification: a change
+  inside a bad period (e.g. another device goes offline while one is
+  already offline) does not trigger a new `notification_START`. A bad
+  period whose `notification_START` was blocked (not sent) and is then
+  followed by recovery is dropped silently.
 
 ## Creating a new service
 

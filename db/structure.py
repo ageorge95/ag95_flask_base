@@ -41,7 +41,11 @@ database_structure = [
 #      'columns_def': [SqLiteColumnDef(column_name='notification_timestamp',
 #                                      column_type='INTEGER'),
 #                      SqLiteColumnDef(column_name='notification_state',
-#                                      column_type='TEXT')]},
+#                                      column_type='TEXT')],
+#                      SqLiteColumnDef(column_name='notification_start_ts',
+#                                      column_type='INTEGER')],
+#                      SqLiteColumnDef(column_name='notification_delay_idx',
+#                                      column_type='INTEGER')]},
 #     # Used by _template_worker_api_ingest.py
 #     {'table_name': 'my_data',
 #      'max_history_s': 5 * 365 * 24 * 60 * 60,
