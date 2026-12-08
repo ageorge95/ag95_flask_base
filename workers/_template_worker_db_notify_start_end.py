@@ -14,16 +14,16 @@ Notification principle:
 - After a notification_START is sent, another notification_START cannot be
   sent until the delay conditions are met. The delay sequence is
   [30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]. A new notification_START
-  that happens within the grace period (RECOVERY_TIME_S) after the current
+  that happens within the grace period (GRACE_TIME_S) after the current
   delay window is allowed and advances the sequence to the next step; a
   new notification_START that happens later resets the sequence to 30 min.
 
 The delay state (timestamp of the last notification_START and the current
-delay index) is kept in the `my_notifications` DB table, so it survives
+delay index) is kept in the `my_notification_start_end` DB table, so it survives
 restarts of the framework.
 
-This is the START -> END variant. For a variant that sends an event on
-every state change (no START/END pairing), see
+This is the START -> END variant. For a variant that notifies on events
+that may repeat on every cycle (no START/END pairing, no state memory), see
 `_template_worker_db_notify_events.py`.
 
 How to use:
@@ -119,9 +119,9 @@ class Worker(WorkerBootstrap):
 
             with SqLiteDbWrapperServiceClient(port=config['db_ops_port']) as client:
                 # get the last notification record (if any)
-                last_notification = client.get_records(table_name='my_notifications',
+                last_notification = client.get_records(table_name='my_notification_start_end',
                                                        select_values=['notification_timestamp',
-                                                                      'notification_state',
+                                                                      'notification_event',
                                                                       'notification_start_ts',
                                                                       'notification_delay_idx'],
                                                        order='DESC',
@@ -150,9 +150,9 @@ class Worker(WorkerBootstrap):
                 # First run: record initial state without notifying
                 if last_state is None:
                     self._log.info(f'First run, storing initial state: {current_state}.')
-                    client.insert_record(table_name='my_notifications',
+                    client.insert_record(table_name='my_notification_start_end',
                                          column_names=['notification_timestamp',
-                                                       'notification_state',
+                                                       'notification_event',
                                                        'notification_start_ts',
                                                        'notification_delay_idx'],
                                          column_values=[now_timestamp,
@@ -194,9 +194,9 @@ class Worker(WorkerBootstrap):
                                   data=f'{subject}\n{message}'.encode(encoding='utf-8'),
                                   timeout=10).raise_for_status()
 
-                    client.insert_record(table_name='my_notifications',
+                    client.insert_record(table_name='my_notification_start_end',
                                          column_names=['notification_timestamp',
-                                                       'notification_state',
+                                                       'notification_event',
                                                        'notification_start_ts',
                                                        'notification_delay_idx'],
                                          column_values=[now_timestamp,
@@ -225,9 +225,9 @@ class Worker(WorkerBootstrap):
 
                     # keep the delay state (last notification_START and
                     # the current delay index) unchanged
-                    client.insert_record(table_name='my_notifications',
+                    client.insert_record(table_name='my_notification_start_end',
                                          column_names=['notification_timestamp',
-                                                       'notification_state',
+                                                       'notification_event',
                                                        'notification_start_ts',
                                                        'notification_delay_idx'],
                                          column_values=[now_timestamp,

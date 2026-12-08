@@ -32,8 +32,8 @@ supporting infrastructure (loader, bootstrap, templates).
   state-change notifications (the `notification_START` / `notification_END`
   variant).
 - `_template_worker_db_notify_events.py` — worker example: DB read/write +
-  state-change notification events (every state change sends a notification;
-  the staggered delays still apply).
+  event notifications (an event can repeat on every cycle; the staggered
+  delays throttle the notifications).
 - `_template_worker_api_ingest.py` — worker example: fetch external API, parse, store in DB.
 - `_template_service_multi_endpoint.py` — service example: multiple endpoints, backend, shutdown, locking.
 - `_template_service_bat_runner.py` — service example: run several `.bat` files (one hidden console
@@ -72,9 +72,10 @@ Existing worker templates do not set it, so nothing changes for them.
 `workers/_template_worker_db_notify_start_end.py` implements the notification
 principle:
 
-Note: the example DB tables used by this worker (`my_items`,
-`my_notifications`) are defined (commented out) in `db/structure.py`;
-enable them to run the worker against a real DB.
+Note: the example DB tables used by these workers (`my_items`,
+`my_notification_start_end`, `my_notification_events`) are defined
+(commented out) in `db/structure.py`; enable them to run a worker against a
+real DB. Each template has its own notification table.
 
 - `notification_START`: the start of something to be notified of, like a
   low temperature, or an offline device.
@@ -89,11 +90,11 @@ Rules:
   cannot be sent until the delay conditions are met. The delay sequence is
   `[30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]`.
 - A new `notification_START` that happens within the grace period
-  (`RECOVERY_TIME_S` = 15 min) after the current delay window is allowed
+  (`GRACE_TIME_S` = 15 min) after the current delay window is allowed
   and advances the delay sequence to the next step; a new
   `notification_START` that happens later resets the sequence to 30 min.
 - The delay state (timestamp of the last `notification_START` and the
-  current delay index) is stored in the `my_notifications` table
+  current delay index) is stored in the `my_notification_start_end` table
   (columns `notification_start_ts` and `notification_delay_idx`), so it
   survives framework restarts.
 - Only `ok` ↔ `bad` transitions start/end a notification: a change
@@ -102,19 +103,22 @@ Rules:
   period whose `notification_START` was blocked (not sent) and is then
   followed by recovery is dropped silently.
 
-### Notification events only (state changes)
+### Notification events only (repeating events)
 
 `workers/_template_worker_db_notify_events.py` implements the events-only
-variant: a notification (event) is sent only when something changes,
-i.e. when the computed state differs from the last seen state. There is
-no `notification_START` / `notification_END` pairing: every state change
-is an event, including changes inside a bad period and recovery back to
-ok. The staggered delay logic still applies to these events: after a
-notification is sent, another notification cannot be sent until the
-delay conditions are met (the delay sequence is
+variant: an event is anything worth notifying about and it does not have to
+change between cycles. There is no `notification_START` / `notification_END`
+pairing and no state memory: every cycle in which the event is detected is a
+new notification event, so an endlessly repeating event keeps producing
+notifications. The staggered delay is what throttles them: after a
+notification is sent, another notification cannot be sent until the delay
+conditions are met (the delay sequence is
 `[30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]`; a new notification
 within the grace period after the current delay window elapsed advances
-the sequence to the next step, later ones reset it).
+the sequence to the next step, later ones reset it). The first
+notification is sent immediately. The delay state is stored in the
+`my_notification_events` table (columns `notification_timestamp` and
+`notification_delay_idx`).
 
 ## Creating a new service
 
