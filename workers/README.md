@@ -29,11 +29,10 @@ supporting infrastructure (loader, bootstrap, templates).
 - `_template_prerequsite.py` — template for one-shot prerequisite tasks.
 - `_template_worker_config_http.py` — worker example: config reload, role checks, HTTP calls.
 - `_template_worker_db_notify_start_end.py` — worker example: DB read/write +
-  state-change notifications (the `notification_START` / `notification_END`
-  variant).
+  notifications with a `notification_START` plus a `notification_END` per
+  event (rate-limited START, immediate END).
 - `_template_worker_db_notify_events.py` — worker example: DB read/write +
-  event notifications (an event can repeat on every cycle; the staggered
-  delays throttle the notifications).
+  notifications with only the START per event (rate-limited).
 - `_template_worker_api_ingest.py` — worker example: fetch external API, parse, store in DB.
 - `_template_service_multi_endpoint.py` — service example: multiple endpoints, backend, shutdown, locking.
 - `_template_service_bat_runner.py` — service example: run several `.bat` files (one hidden console
@@ -67,58 +66,67 @@ since the relay started; the first start may happen later if the worker
 only becomes eligible later. The delay applies only to the first start.
 Existing worker templates do not set it, so nothing changes for them.
 
-### Notification START/END and staggered delays
+### Notifications: rate limit per event (START/END or events only)
 
-`workers/_template_worker_db_notify_start_end.py` implements the notification
-principle:
+Two templates, one rule set. The only difference between them is that
+`workers/_template_worker_db_notify_start_end.py` has a `notification_START`
+plus a `notification_END` per event, while
+`workers/_template_worker_db_notify_events.py` has only the START.
 
 Note: the example DB tables used by these workers (`my_items`,
 `my_notification_start_end`, `my_notification_events`) are defined
 (commented out) in `db/structure.py`; enable them to run a worker against a
 real DB. Each template has its own notification table.
 
-- `notification_START`: the start of something to be notified of, like a
-  low temperature, or an offline device.
-- `notification_END`: the recovery of that notification, where everything
-  is back to normal.
+Events are **continuous**: an event (e.g. "HDD 1 is offline") is detected
+again on every worker cycle for as long as the condition holds.
 
-Rules:
+Rate limit (module constants `EVENTS_PER_INTERVAL` = 5 and
+`INTERVAL_s` = 1 h, the same for all events):
 
-- A `notification_END` can be sent with 0 delay (immediately) once a
-  `notification_START` was sent for the current bad period.
-- After a `notification_START` is sent, another `notification_START`
-  cannot be sent until the delay conditions are met. The delay sequence is
-  `[30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]`.
-- A new `notification_START` that happens within the grace period
-  (`GRACE_TIME_S` = 15 min) after the current delay window is allowed
-  and advances the delay sequence to the next step; a new
-  `notification_START` that happens later resets the sequence to 30 min.
-- The delay state (timestamp of the last `notification_START` and the
-  current delay index) is stored in the `my_notification_start_end` table
-  (columns `notification_start_ts` and `notification_delay_idx`), so it
-  survives framework restarts.
-- Only `ok` ↔ `bad` transitions start/end a notification: a change
-  inside a bad period (e.g. another device goes offline while one is
-  already offline) does not trigger a new `notification_START`. A bad
-  period whose `notification_START` was blocked (not sent) and is then
-  followed by recovery is dropped silently.
+- `EVENTS_PER_INTERVAL` must be an integer >= 1 (the worker fails with a
+  clear error otherwise); `INTERVAL_s` and the worker cycle time can be
+  anything, the rate limit only looks at the timestamps of the notifications
+  already sent.
+- A `notification_START` for an event is sent at most `EVENTS_PER_INTERVAL`
+  times in any `INTERVAL_s` (sliding window), and not more often than that.
+  While the event continues, a notification is sent on each worker cycle
+  until the limit is reached, then the worker waits until the oldest of the
+  last notifications is older than `INTERVAL_s`.
+- Each event type (`event_key`, e.g. `hdd_1_offline`, `hdd_2_low_space`) has
+  its **own** rate limit, independent of the others.
+- **One notification per event key**: events are never combined in a single
+  message, so each one keeps its own rate limit (and its own START/END).
+- The rate limit is inferred from the notification table: one row per
+  notification actually sent (columns `event_key`, `notification_event`, plus
+  `notification_type` = `START`/`END` in the START/END template; the time is
+  the automatic `TIMESTAMP` column). There is no other state. A notification
+  blocked by the rate limit, or whose sending failed, is not stored.
+- `max_history_s` of the notification table must stay larger than
+  `INTERVAL_s`, or the cleanup worker deletes the rows the rate limit needs.
 
-### Notification events only (repeating events)
+START/END template only:
 
-`workers/_template_worker_db_notify_events.py` implements the events-only
-variant: an event is anything worth notifying about and it does not have to
-change between cycles. There is no `notification_START` / `notification_END`
-pairing and no state memory: every cycle in which the event is detected is a
-new notification event, so an endlessly repeating event keeps producing
-notifications. The staggered delay is what throttles them: after a
-notification is sent, another notification cannot be sent until the delay
-conditions are met (the delay sequence is
-`[30 min, 1 h, 2 h, 4 h, 6 h, then 6 h repeated]`; a new notification
-within the grace period after the current delay window elapsed advances
-the sequence to the next step, later ones reset it). The first
-notification is sent immediately. The delay state is stored in the
-`my_notification_events` table (columns `notification_timestamp` and
-`notification_delay_idx`).
+- `notification_END` is sent immediately, with no rate limit, when an event
+  is over and the newest notification of that event is a `notification_START`
+  (a START was sent before). After the END nothing more is sent for it.
+- Only START rows count for the rate limit.
+
+Structure of both workers:
+
+- `detect_events()` reads the DB and makes all the decisions (event
+  detection, rate limit, START/END). It writes nothing and returns the
+  notifications to send. Its USER SECTION is where the events are described;
+  the GENERIC SECTION (rate limit, START/END) is not meant to be edited.
+- `work()` sends the notifications returned and records each one in the DB
+  right after it was sent. A failing notification is logged, does not stop
+  the others and is retried in the next cycle.
+
+Notifying only on state change is done by how the event is described in the
+USER SECTION of `detect_events()` (events template: commented example in the
+file). In the START/END template the events must stay level-based, otherwise a
+false END is sent in the next cycle; see the module docstring for the
+"one START per bad period" alternative.
 
 ## Creating a new service
 

@@ -41,6 +41,7 @@ database_structure = [
 #                                      column_type='REAL')]},
 #     # Used by _template_worker_db_notify_start_end.py and
 #     # _template_worker_db_notify_events.py
+#     # one row per reading, e.g. name='hdd_1', value=free GB (NULL = offline)
 #     {'table_name': 'my_items',
 #      'max_history_s': 7 * 24 * 60 * 60,
 #      'columns_def': [SqLiteColumnDef(column_name='name',
@@ -48,25 +49,26 @@ database_structure = [
 #                      SqLiteColumnDef(column_name='value',
 #                                      column_type='REAL')]},
 #     # Used by _template_worker_db_notify_start_end.py
+#     # one row per notification actually sent (START or END); the auto
+#     # TIMESTAMP column is the time of the notification.
+#     # max_history_s MUST stay larger than the worker's INTERVAL_s, or the
+#     # cleanup worker deletes the rows the rate limit is inferred from.
 #     {'table_name': 'my_notification_start_end',
 #      'max_history_s': 90 * 24 * 60 * 60,
-#      'columns_def': [SqLiteColumnDef(column_name='notification_timestamp',
-#                                      column_type='INTEGER'),
-#                      SqLiteColumnDef(column_name='notification_event',
+#      'columns_def': [SqLiteColumnDef(column_name='event_key',
 #                                      column_type='TEXT'),
-#                      SqLiteColumnDef(column_name='notification_start_ts',
-#                                      column_type='INTEGER'),
-#                      SqLiteColumnDef(column_name='notification_delay_idx',
-#                                      column_type='INTEGER')]},
+#                      SqLiteColumnDef(column_name='notification_type',
+#                                      column_type='TEXT'),
+#                      SqLiteColumnDef(column_name='notification_event',
+#                                      column_type='TEXT')]},
 #     # Used by _template_worker_db_notify_events.py
+#     # one row per notification actually sent; same max_history_s rule as above
 #     {'table_name': 'my_notification_events',
 #      'max_history_s': 90 * 24 * 60 * 60,
-#      'columns_def': [SqLiteColumnDef(column_name='notification_timestamp',
-#                                      column_type='INTEGER'),
-#                      SqLiteColumnDef(column_name='notification_event',
+#      'columns_def': [SqLiteColumnDef(column_name='event_key',
 #                                      column_type='TEXT'),
-#                      SqLiteColumnDef(column_name='notification_delay_idx',
-#                                      column_type='INTEGER')]},
+#                      SqLiteColumnDef(column_name='notification_event',
+#                                      column_type='TEXT')]},
 #     # Used by _template_worker_api_ingest.py
 #     {'table_name': 'my_data',
 #      'max_history_s': 5 * 365 * 24 * 60 * 60,
