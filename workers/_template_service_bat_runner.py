@@ -19,6 +19,11 @@ What it does:
       POST /bats/<bat_name>/restart     -> stop + start
   `server/routes/_template_route_bat_runner.py` proxies this API and serves a
   web page with Start / Stop / Restart buttons per bat and a live output tail.
+- A bat waiting for a delayed start (`start_delay_s` at autostart, or
+  `auto_restart_delay_s` after it exits on its own) is in state `scheduled` and
+  its status carries `next_start_at` / `starts_in_s` / `scheduled_reason`, so
+  the web page can show a live countdown instead of a misleading `stopped`.
+  Start during the wait starts immediately; Stop cancels the pending start.
 - Stops all bats in parallel (Ctrl-C) when the framework exits (`exit` command).
 
 Companion files:
@@ -94,7 +99,8 @@ DEFAULT_BAT_SETTINGS = {
     'cwd': None,                       # None -> the folder of bat_path
     'contents': None,                  # None -> pre-written bat; str -> written by the prerequisite
     'rewrite_on_each_launch': False,   # with contents: also rewrite on every (re)start from the web page
-    'autostart': True,                 # start the bat as soon as the service starts
+    'autostart': True,                 # start the bat when the service starts
+    'start_delay_s': 0,                # delay (after the service start) before the autostart; 'scheduled' meanwhile
     'auto_restart_on_exit': False,     # relaunch the bat when it ends on its own (not on a user stop)
     'auto_restart_delay_s': 5,         # delay before an automatic relaunch (avoids tight crash loops)
     'stop_grace_s': 10,                # time allowed after Ctrl-C before the process tree is killed
@@ -122,7 +128,8 @@ exit /b 3
 
 BATS = {
     'demo_ticker': {'bat_path': os.path.join('bat_runner', 'demo_ticker.bat'),
-                    'contents': _DEMO_TICKER_BAT},
+                    'contents': _DEMO_TICKER_BAT,
+                    'start_delay_s': 3},     # brief 'scheduled' countdown at cold start (demo)
     'demo_short_lived': {'bat_path': os.path.join('bat_runner', 'demo_short_lived.bat'),
                          'contents': _DEMO_SHORT_LIVED_BAT,
                          'auto_restart_on_exit': True,
@@ -327,6 +334,9 @@ class BatProcess:
         self._last_error = None
         self._user_actions = 0               # bumped by every user action; cancels pending auto-restarts
         self._shutting_down = False
+        self._next_start_at = None           # epoch deadline of a pending delayed start (state 'scheduled')
+        self._scheduled_reason = None        # 'autostart' | 'auto_restart'
+        self._scheduled_seq = 0              # bumped on every schedule/clear; stale delayed threads must not clear a newer schedule
 
     @property
     def bat_path(self) -> str:
@@ -335,12 +345,16 @@ class BatProcess:
     # ---------------- public API ------------------------------------------------
     def status(self) -> dict:
         with self._state_lock:
+            now = time.time()
             return {'name': self.name,
                     'state': self._state,
                     'pid': self._popen.pid if self._popen else None,
                     'run_id': self._run_id,
                     'started_at': self._started_at,
-                    'uptime_s': round(time.time() - self._started_at, 1) if self._started_at else None,
+                    'uptime_s': round(now - self._started_at, 1) if self._started_at else None,
+                    'next_start_at': self._next_start_at,
+                    'starts_in_s': round(max(0.0, self._next_start_at - now), 1) if self._next_start_at else None,
+                    'scheduled_reason': self._scheduled_reason,
                     'last_return_code': self._last_return_code,
                     'last_stop_reason': self._last_stop_reason,
                     'last_error': self._last_error,
@@ -374,6 +388,51 @@ class BatProcess:
             self._shutting_down = True
             self._stop('framework_exit')
 
+    def start_after(self, delay_s: float, reason: str) -> bool:
+        """Start the bat after a delay (state 'scheduled' meanwhile); a user action cancels it."""
+        with self._op_lock:
+            snapshot = self._user_actions
+            seq = self._schedule_start(delay_s, reason)
+        if seq is None:
+            return False
+        threading.Thread(target=self._delayed_start, args=(delay_s, seq, snapshot), daemon=True).start()
+        return True
+
+    def _delayed_start(self, delay_s: float, seq: int, user_actions_snapshot: int):
+        time.sleep(delay_s)
+        with self._op_lock:
+            # skip if the user pressed any button meanwhile, or the framework is exiting
+            if self._user_actions == user_actions_snapshot and not self._shutting_down:
+                self._start()
+            else:
+                self._clear_schedule(seq)
+
+    def _schedule_start(self, delay_s: float, reason: str) -> int | None:
+        """Set the pending-start deadline and state 'scheduled'. Caller must hold _op_lock."""
+        with self._state_lock:
+            if self._state != 'stopped':
+                return None
+            self._next_start_at = time.time() + delay_s
+            self._scheduled_reason = reason
+            self._scheduled_seq += 1
+            self._state = 'scheduled'
+            return self._scheduled_seq
+
+    def _clear_schedule_locked(self):
+        """Clear the pending-start deadline. Caller must hold _state_lock."""
+        self._next_start_at = None
+        self._scheduled_reason = None
+        self._scheduled_seq += 1
+
+    def _clear_schedule(self, seq: int = None):
+        """Cancel a pending start; with `seq`, only if that schedule is still the current one."""
+        with self._state_lock:
+            if seq is not None and seq != self._scheduled_seq:
+                return
+            self._clear_schedule_locked()
+            if self._state == 'scheduled':
+                self._state = 'stopped'
+
     # ---------------- internals -----------------------------------------------
     def _result(self, ok: bool, message: str) -> dict:
         return {'ok': ok, 'message': f'{self.name}: {message}', 'status': self.status()}
@@ -381,7 +440,7 @@ class BatProcess:
     def _start(self) -> dict:
         if self._shutting_down:
             return self._result(False, 'service is shutting down')
-        if self._state != 'stopped':
+        if self._state not in ('stopped', 'scheduled'):
             return self._result(True, f'already {self._state}')
 
         settings = self.settings
@@ -413,6 +472,7 @@ class BatProcess:
                 self._job.assign(popen)
         except Exception as e:
             self._log.error(f'[{self.name}] could not start the bat:\n{format_exc(chain=False)}')
+            self._clear_schedule()  # drops a pending 'scheduled' state back to 'stopped'
             with self._state_lock:
                 self._last_error = str(e)
             return self._result(False, f'start failed: {e}')
@@ -421,6 +481,7 @@ class BatProcess:
         started_at = time.time()
         exited_event = threading.Event()
         with self._state_lock:
+            self._clear_schedule_locked()
             self._popen = popen
             self._state = 'running'
             self._run_id = run_id
@@ -444,6 +505,10 @@ class BatProcess:
     def _stop(self, reason: str) -> dict:
         with self._state_lock:
             popen, exited_event = self._popen, self._exited_event
+            if self._state == 'scheduled':
+                # cancel the pending delayed start; the delayed thread sees the bumped _user_actions / seq mismatch
+                self._clear_schedule_locked()
+                self._state = 'stopped'
             already_stopped = self._state == 'stopped' or popen is None
             if not already_stopped:
                 self._state = 'stopping'
@@ -463,7 +528,8 @@ class BatProcess:
             self._log.warning(f'[{self.name}] Ctrl-C delivery problem: {e}')
 
         grace_s = self.settings['stop_grace_s']
-        if not exited_event.wait(timeout=grace_s):
+        # re-check is_set(): the bat may have exited on its own between the timeout and the kill
+        if not exited_event.wait(timeout=grace_s) and not exited_event.is_set():
             self._log.warning(f'[{self.name}] PID {popen.pid} still alive after {grace_s}s, killing the process tree')
             with self._state_lock:
                 self._pending_stop_reason = f'{reason}+killed'
@@ -474,17 +540,28 @@ class BatProcess:
 
     @staticmethod
     def _kill_tree(pid: int):
+        # psutil.Process() is lazy and does not check existence; force the lookup so
+        # a pid that has just exited is told apart from a live one. Every step below
+        # tolerates processes exiting concurrently (the stop grace may expire just
+        # as the bat exits on its own): _kill_tree must never raise.
         try:
             parent = psutil.Process(pid)
-        except psutil.NoSuchProcess:
+            parent.create_time()
+        except psutil.Error:
             return
-        processes = parent.children(recursive=True) + [parent]
+        try:
+            processes = parent.children(recursive=True) + [parent]
+        except psutil.Error:
+            processes = [parent]  # enumeration failed (e.g. parent just died); kill at least the parent
         for process in processes:
             try:
                 process.kill()
             except psutil.Error:
                 pass
-        psutil.wait_procs(processes, timeout=5)
+        try:
+            psutil.wait_procs(processes, timeout=5)
+        except psutil.Error:
+            pass
 
     def _read_stream(self, popen, stream_name: str, run_id: str):
         color = '32' if stream_name == 'stdout' else '31'
@@ -521,12 +598,20 @@ class BatProcess:
 
         if self.settings['auto_restart_on_exit'] and stop_reason == 'exited' and not self._shutting_down:
             delay_s = self.settings['auto_restart_delay_s']
+            with self._op_lock:
+                # schedule atomically with the snapshot check, so a user action racing the exit cannot be overwritten
+                seq = self._schedule_start(delay_s, 'auto_restart') \
+                    if self._user_actions == user_actions_snapshot and not self._shutting_down else None
+            if seq is None:
+                return
             self._log.info(f'[{self.name}] auto-restart in {delay_s}s ...')
             time.sleep(delay_s)
             with self._op_lock:
                 # skip if the user pressed any button meanwhile, or the framework is exiting
                 if self._user_actions == user_actions_snapshot and not self._shutting_down:
                     self._start()
+                else:
+                    self._clear_schedule(seq)
 
 
 # --- all supervised bats ----------------------------------------------------------
@@ -552,7 +637,12 @@ class BatRunner:
     def autostart(self):
         for bat in self.bats.values():
             if bat.settings['autostart']:
-                bat.start(user_action=False)
+                delay_s = bat.settings['start_delay_s']
+                if delay_s > 0:
+                    self._log.info(f'[{bat.name}] autostart in {delay_s}s ...')
+                    bat.start_after(delay_s, reason='autostart')
+                else:
+                    bat.start(user_action=False)
 
     def shutdown(self):
         """Stop all bats in parallel (one grace period in total), then flush the DB writes."""

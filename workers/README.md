@@ -139,6 +139,10 @@ supervises **all** the bats listed in its `BATS` dict: each runs in its own
 hidden console, every output line is stored in the DB (keyed by bat name), it is
 stopped with a real Ctrl-C (force-kill fallback), and the service exposes
 `GET /bats` and `POST /bats/<name>/<start|stop|restart>` on a localhost port.
+Per-bat `start_delay_s` (staggered cold starts) and `auto_restart_delay_s` put
+the bat into state `scheduled` meanwhile: its status carries `next_start_at` /
+`starts_in_s` and the dashboard shows a live countdown; Start begins it
+immediately, Stop cancels the pending start.
 `server/routes/_template_route_bat_runner.py` provides the web page with the
 buttons. Adding a bat = adding an entry to `BATS` (pre-written bat: `bat_path`
 only; generated bat: `bat_path` + `contents`). Do not copy the service per bat.

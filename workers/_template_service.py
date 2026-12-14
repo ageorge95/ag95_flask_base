@@ -21,7 +21,10 @@ AI agents / users: treat this file as the canonical starting point for a new
 service worker.
 
 See also: `_template_service_multi_endpoint.py` (multiple endpoints, backend
-shutdown, request parsing, locking).
+shutdown, request parsing, locking); `_template_service_bat_runner.py`
+(supervising external .bat/console programs: delayed starts in a `scheduled`
+state with countdown status, Ctrl-C stop with force-kill fallback, control API
++ dashboard route).
 """
 
 import os

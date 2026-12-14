@@ -9,6 +9,7 @@
   .card { background: #fff; border-radius: 6px; padding: 14px 16px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.12); }
   .badge { display: inline-block; padding: 3px 10px; border-radius: 12px; color: #fff; font-weight: 600; text-transform: uppercase; font-size: 11px; white-space: nowrap; }
   .running { background: #2e7d32; } .stopping { background: #ef6c00; } .stopped { background: #616161; }
+  .scheduled { background: #1565c0; }
   .service_unreachable { background: #c62828; }
   table.grid { border-collapse: collapse; width: 100%; font-size: 14px; }
   table.grid th, table.grid td { border-bottom: 1px solid #e3e3e3; padding: 6px 10px; text-align: left; vertical-align: middle; }
@@ -28,7 +29,7 @@
 
 <div class="card">
   <table class="grid">
-    <thead><tr><th>bat</th><th>state</th><th>PID</th><th>uptime</th><th>last exit</th><th>auto restart</th><th>actions</th></tr></thead>
+    <thead><tr><th>bat</th><th>state</th><th>PID</th><th>uptime</th><th>starts in</th><th>last exit</th><th>auto restart</th><th>actions</th></tr></thead>
     <tbody id="bats"></tbody>
   </table>
   <div id="message"></div>
@@ -87,12 +88,19 @@ function renderBats() {
     cell(tr, badge);
     cell(tr, s.pid);
     cell(tr, s.state === 'running' ? fmtDuration(s.uptime_s) : '');
+    const startsCell = cell(tr, '');
+    if (s.state === 'scheduled' && s.next_start_at) {
+      // deadline anchored to the server clock; updateCountdowns() ticks it locally between status polls
+      startsCell.dataset.nextStart = s.next_start_at;
+      startsCell.title = `${s.scheduled_reason || 'scheduled'} at ${new Date(s.next_start_at * 1000).toLocaleTimeString()}`;
+      startsCell.textContent = fmtDuration(Math.max(0, s.next_start_at - Date.now() / 1000));
+    }
     cell(tr, s.last_error ? `error: ${s.last_error}` :
              s.last_stop_reason ? `${s.last_stop_reason} (rc ${s.last_return_code})` : '');
     cell(tr, s.auto_restart_on_exit === undefined ? '' : String(s.auto_restart_on_exit));
 
     const actions = document.createElement('span');
-    for (const [action, label, enabledIn] of [['start', 'Start', ['stopped']],
+    for (const [action, label, enabledIn] of [['start', 'Start', ['stopped', 'scheduled']],
                                               ['stop', 'Stop (Ctrl-C)', ['running']],
                                               ['restart', 'Restart', ['running']]]) {
       const b = document.createElement('button');
@@ -203,6 +211,13 @@ async function doAction(name, action) {
 
 $('current_run_only').addEventListener('change', resetOutput);  // the next tick reloads
 
+function updateCountdowns() {
+  // tick the "starts in" cells from their server deadline, without refetching; refreshStatus() re-syncs them
+  document.querySelectorAll('[data-next-start]').forEach(td => {
+    td.textContent = fmtDuration(Math.max(0, Number(td.dataset.nextStart) - Date.now() / 1000));
+  });
+}
+
 async function tick() {
   try {
     await refreshStatus();
@@ -214,6 +229,7 @@ async function tick() {
 $('selected_name').textContent = $('selected_name_runs').textContent = selected;
 tick(); refreshRuns();
 setInterval(refreshRuns, 10000);
+setInterval(updateCountdowns, 250);
 </script>
 </body>
 </html>

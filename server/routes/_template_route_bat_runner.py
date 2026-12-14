@@ -71,7 +71,9 @@ def build():
         except requests.RequestException as e:
             return jsonify({'service_unreachable': True,
                             'error': str(e),
-                            'bats': [{'name': name, 'state': 'service_unreachable'} for name in bat_settings]})
+                            'bats': [{'name': name, 'state': 'service_unreachable',
+                                      'next_start_at': None, 'starts_in_s': None, 'scheduled_reason': None}
+                                     for name in bat_settings]})
 
     @bp.route("/action/<bat_name>/<action>", methods=["POST"])
     def action(bat_name, action):
