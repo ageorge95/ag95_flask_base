@@ -178,8 +178,12 @@ def iter_pipe_lines(stream, encoding: str):
     Like ``for raw in iter(stream.readline, b'')`` but bare CR is treated as a
     line separator too: console progress displays rewrite the current line with
     CR and ``readline()`` would only return the whole CR-joined blob once the
-    next LF arrives (or at EOF). A CR split from its LF across two reads is
-    handled by holding back a trailing CR until the next chunk arrives.
+    next LF arrives (or at EOF). A run of consecutive CRs (plus an optional
+    following LF) is treated as ONE terminator: Windows programs emitting an
+    explicit CRLF through a text-mode stream produce ``\\r\\r\\n``, and splitting
+    on each CR would add a spurious empty line after every real line. A CR run
+    split across two reads is handled by holding back a trailing CR run until
+    the next chunk arrives.
     """
     pending = b''
     while True:
@@ -202,15 +206,17 @@ def iter_pipe_lines(stream, encoding: str):
                 i += 1
                 start = i
             elif byte == 13:  # CR
-                if i == n - 1 and not eof:
-                    # trailing CR: hold it in pending and wait for the next chunk
-                    # so a split CRLF is not turned into an extra empty line
+                j = i
+                while j < n and data[j] == 13:
+                    j += 1
+                if j == n and not eof:
+                    # trailing CR run: hold it in pending and wait for the next
+                    # chunk so a split terminator is not turned into an extra line
                     break
                 lines.append(data[start:i])
-                if i + 1 < n and data[i + 1] == 10:
-                    i += 2  # CRLF
-                else:
-                    i += 1  # bare CR
+                if j < n and data[j] == 10:
+                    j += 1  # CR run followed by LF -> one terminator
+                i = j
                 start = i
             else:
                 i += 1
