@@ -102,11 +102,12 @@ def build():
                                     'exec_time_deviation': 0})
 
         return render_template(template_name_or_list='DataTableFull_template.html',
-                               page_title='Workers History',
+                               page_title=f"{config['framework_title']} -> Workers History ({os.environ['COMPUTERNAME']})",
+                               generated_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                               footer=f"{config['framework_title']} -> Workers History ({os.environ['COMPUTERNAME']}) | Generated with ag95",
                                tables=[
                                    {
                                        'table_id': 'ID_0',
-                                       'table_title': f"{os.environ['COMPUTERNAME']} -> {config['framework_title']} -> Workers History",
                                        'headers': ['py',
                                                    'Return Code History', 'Return Codes',
                                                    'Exec Time [s] History', 'Exec Time Deviation [%]'],

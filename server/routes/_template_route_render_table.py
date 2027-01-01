@@ -63,7 +63,9 @@ def build():
             plot_html = 'NO_PLOT_DATA'
 
         return render_template(template_name_or_list='DataTableFull_template.html',
-                               page_title='My Table Route',
+                               page_title=f"{config['framework_title']} -> My Table Route ({os.environ['COMPUTERNAME']})",
+                               generated_at=datetime.now().strftime('%Y-%m-%d %H:%M:%S'),
+                               footer=f"{config['framework_title']} -> My Table Route ({os.environ['COMPUTERNAME']}) | Generated with ag95",
                                tables=[{'table_id': 'ID_0',
                                         'table_title': (f"{os.environ.get('COMPUTERNAME', '')} -> "
                                                        f"{config.get('framework_title', '')} -> My Table Route"),
