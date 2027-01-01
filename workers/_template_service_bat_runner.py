@@ -184,6 +184,12 @@ def iter_pipe_lines(stream, encoding: str):
     on each CR would add a spurious empty line after every real line. A CR run
     split across two reads is handled by holding back a trailing CR run until
     the next chunk arrives.
+
+    A leading CR run at the start of a line that is not followed by LF is
+    dropped instead of being emitted as an empty line: some programs prefix
+    each record with a cursor reset (e.g. ``\\rLINE\\r\\n`` to clear a progress
+    bar before logging). Genuine empty lines still arrive as CRLF/LF and are
+    preserved, so plain bats without any CR progress output are unaffected.
     """
     pending = b''
     while True:
@@ -213,6 +219,13 @@ def iter_pipe_lines(stream, encoding: str):
                     # trailing CR run: hold it in pending and wait for the next
                     # chunk so a split terminator is not turned into an extra line
                     break
+                if i == start and (j == n or data[j] != 10):
+                    # leading bare CR run with no content before it and no LF
+                    # after it: a cursor reset / progress-bar clear (e.g.
+                    # "\rLINE\r\n"), not an empty line
+                    i = j
+                    start = i
+                    continue
                 lines.append(data[start:i])
                 if j < n and data[j] == 10:
                     j += 1  # CR run followed by LF -> one terminator

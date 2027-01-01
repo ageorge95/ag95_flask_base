@@ -155,8 +155,11 @@ use `stream.read(4096)`: on Windows a `BufferedReader.read(n)` blocks until n
 bytes or EOF, so all output would appear only when the bat exits (e.g. on
 Stop/Restart). Splitting on bare CR as well makes console progress bars that
 rewrite the current line with `\r` (e.g. PoCX miner on each scan) display live;
-plain `readline()` would hold those lines until the next `\n`/EOF. Programs
-without CR progress output work fine with either mechanism.
+plain `readline()` would hold those lines until the next `\n`/EOF. A leading
+bare CR run (not followed by LF) is ignored rather than treated as an empty
+line, because some programs prefix each record with `\r` to clear a progress
+bar. Genuine empty lines still use CRLF/LF, so programs without CR progress
+output are unaffected.
 
 ## Creating a new prerequisite
 
