@@ -149,6 +149,15 @@ only; generated bat: `bat_path` + `contents`). Do not copy the service per bat.
 Activation steps are listed in the module docstring (worker + route decorators
 and the DB tables in `db/structure.py`).
 
+Console output reading: the bat stdout/stderr pipes are read with
+`iter_pipe_lines()` — `stream.read1(4096)` plus a CR/LF splitter. Do **not**
+use `stream.read(4096)`: on Windows a `BufferedReader.read(n)` blocks until n
+bytes or EOF, so all output would appear only when the bat exits (e.g. on
+Stop/Restart). Splitting on bare CR as well makes console progress bars that
+rewrite the current line with `\r` (e.g. PoCX miner on each scan) display live;
+plain `readline()` would hold those lines until the next `\n`/EOF. Programs
+without CR progress output work fine with either mechanism.
+
 ## Creating a new prerequisite
 
 Start from `workers/_template_prerequsite.py`. Prerequisites are one-shot tasks

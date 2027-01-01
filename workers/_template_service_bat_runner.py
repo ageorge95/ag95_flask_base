@@ -55,6 +55,13 @@ Notes / gotchas (Windows only):
   `timeout /t 5`, `pause`) fail. Use `ping -n 6 127.0.0.1 >nul` for delays.
 - Programs that detect a pipe may buffer their output. `PYTHONUNBUFFERED=1` is
   set for Python children; for others use their "unbuffered" option.
+- Output is read with `iter_pipe_lines()`: `stream.read1(4096)` (one raw read,
+  returns as soon as bytes are available) plus a CR/LF splitter, NOT
+  `stream.read(4096)`. On Windows `BufferedReader.read(n)` blocks until n bytes
+  or EOF, so output would only appear when the bat exits (e.g. on Stop/Restart).
+  Splitting on bare CR too makes console progress bars (which rewrite the
+  current line with `\r`, as PoCX miner does on each scan) show live instead of
+  being held until the next `\n`/EOF (which plain `readline()` does).
 - With `KILL_BATS_IF_SERVICE_DIES = True` the bats are placed in a Windows Job
   Object, so they cannot outlive this service process (no hidden orphans).
 - Bat names are used in URLs and DB filters: letters, digits, `_` and `-` only.
@@ -157,6 +164,68 @@ def get_bat_settings() -> dict:
             raise ValueError(f'bat {bat_name!r} has no bat_path')
         all_settings[bat_name] = settings
     return all_settings
+
+
+def iter_pipe_lines(stream, encoding: str):
+    """Yield decoded lines from a binary stdout/stderr pipe, live.
+
+    Uses ``stream.read1(4096)`` instead of ``stream.read(4096)``: on Windows a
+    ``BufferedReader.read(n)`` blocks until n bytes are accumulated or EOF, so
+    all output would be delayed until the child exits (visible at once only on
+    Stop/Restart). ``read1`` performs at most one raw read and returns whatever
+    bytes are available now.
+
+    Like ``for raw in iter(stream.readline, b'')`` but bare CR is treated as a
+    line separator too: console progress displays rewrite the current line with
+    CR and ``readline()`` would only return the whole CR-joined blob once the
+    next LF arrives (or at EOF). A CR split from its LF across two reads is
+    handled by holding back a trailing CR until the next chunk arrives.
+    """
+    pending = b''
+    while True:
+        chunk = stream.read1(4096)
+        eof = not chunk
+        data = pending + chunk if chunk else pending
+        if not data:
+            if eof:
+                return
+            continue
+
+        lines = []
+        start = 0
+        i = 0
+        n = len(data)
+        while i < n:
+            byte = data[i]
+            if byte == 10:  # LF
+                lines.append(data[start:i])
+                i += 1
+                start = i
+            elif byte == 13:  # CR
+                if i == n - 1 and not eof:
+                    # trailing CR: hold it in pending and wait for the next chunk
+                    # so a split CRLF is not turned into an extra empty line
+                    break
+                lines.append(data[start:i])
+                if i + 1 < n and data[i + 1] == 10:
+                    i += 2  # CRLF
+                else:
+                    i += 1  # bare CR
+                start = i
+            else:
+                i += 1
+
+        # after a trailing-CR break `start` still precedes the held CR, so it stays in pending
+        pending = data[start:]
+        for raw_line in lines:
+            yield raw_line.decode(encoding, errors='replace')
+
+        if eof:
+            # flush a final unterminated line; a lone trailing CR is just a separator
+            tail = pending.rstrip(b'\r')
+            if tail:
+                yield tail.decode(encoding, errors='replace')
+            return
 
 
 # Runs in a separate process: attaches to the bat's console and sends Ctrl-C to it.
@@ -568,8 +637,7 @@ class BatProcess:
         prefix = f"\x1b[{color};1m{self.name}\x1b[0m:"
         encoding = self.settings['output_encoding']
         stream = getattr(popen, stream_name)
-        for raw in iter(stream.readline, b''):
-            line = raw.decode(encoding, errors='replace').rstrip('\r\n')
+        for line in iter_pipe_lines(stream, encoding):
             self._db.add_line(self.name, run_id, stream_name, line)
             if ECHO_TO_CONSOLE:
                 try:
